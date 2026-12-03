@@ -85,7 +85,7 @@ def send_zero(fd, record=None):
     raise m.MotorError(f"零指令未获有效应答，请立即切断电机独立电源！{last}")
 
 
-def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM):
+def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None):
     target = raw_target(torque_nm)
     step = max(1, min(target, raw_target(DEFAULT_NM)) // 20)
     initial = read_state(fd, record)
@@ -122,6 +122,10 @@ def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM):
                 next_check = time.monotonic() + 0.25
             if stopping():
                 break
+            if live_target is not None:
+                target = raw_target(live_target())
+                step = max(1, raw_target(DEFAULT_NM) // 20)
+            # 提升给定沿用缓升；降低给定（包括零）不排队。
             value = min(target, value + step)
             reply = drive(fd, value, record=record)
             guard(reply, record)

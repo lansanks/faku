@@ -115,7 +115,7 @@ cards.forEach((card,i)=>card.onclick=e=>{
  prep()
 })
 const keys=e=>{
- if(e.defaultPrevented||e.target.closest?.('input,[role=slider]')||$('.overlay'))return
+ if(e.defaultPrevented||$('.overlay')||e.target.closest?.('input,select,textarea,[role=slider]'))return
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();commit(e.key==='ArrowLeft'?-1:1)}
 }
 $('#prev').onclick=()=>commit(-1)

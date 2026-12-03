@@ -30,6 +30,7 @@ if (window.Deck) {
   window.setLink = (s, d, a) => {
     state = s; detail = d; action = a; paired = a === '断开';
     window.pinxSync();
+    if(page==='debug'){if(!paired)stopDebug();debugControls();}
     if (action === '连接板子' && !['可离线浏览训练卡','已取消搜索','已断开连接'].includes(detail)) {
       const msg = document.createElement('p'); msg.textContent = detail;
       modal('设备未连接', msg.outerHTML, '重新连接', 'Deck.connection()', '关闭');

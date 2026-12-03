@@ -27,6 +27,13 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     private static final UUID SERVICE = UUID.fromString("af619001-fb80-42d2-b745-0ee457aa0410");
     private static final UUID EVENT = UUID.fromString("af619002-fb80-42d2-b745-0ee457aa0410");
+    private static final UUID MOTOR = UUID.fromString("af619003-fb80-42d2-b745-0ee457aa0410");
+    private static final UUID PAIR_CHECK = UUID.fromString("af619004-fb80-42d2-b745-0ee457aa0410");
+    private boolean checkingPair;
+    private BluetoothGattCharacteristic motor;
+    private byte[] session;
+    private boolean foreground, stopping;
+    private final java.security.SecureRandom random=new java.security.SecureRandom();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ArrayDeque<byte[]> queue = new ArrayDeque<>();
     private BluetoothAdapter adapter;
@@ -137,7 +144,7 @@ public final class MainActivity extends Activity {
                 }
                 return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",Collections.emptyMap(),null);
             }
-            @Override public void onPageFinished(WebView v, String url) { render(); pageReady = true; revealHome(); }
+            @Override public void onPageFinished(WebView v, String url) { render(); pageReady=true; revealHome(); }
         });
         web.addJavascriptInterface(new Bridge(), "Deck");
         attachContent();
@@ -148,24 +155,59 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void feedback(boolean tick) {
             ui.post(() -> MainActivity.this.feedback(tick));
         }
+        @JavascriptInterface public void preset(int tenths) { ui.post(() -> {
+            if(dead || gatt==null || event==null || session!=null || checkingPair ||
+                    tenths<0 || tenths>50 || queue.size()>=64) {
+                if(!dead) web.evaluateJavascript("window.presetRejected?.()",null);
+                return;
+            }
+            queue.add(new byte[]{3,3,(byte)tenths,0,(byte)++sequence});
+            if(!writing) send();
+        }); }
+        @JavascriptInterface public void motor(int op,int value) { ui.post(()->{
+            if(dead) return;
+            if(op==3) { stopMotor(); return; }
+            if(!foreground || value<0 || value>65) return;
+            if(op==1) {
+                if(session!=null) return;
+                if(motor==null || writing || gatt==null) { motorState("idle","板端未开放调试或正在通信，请查看 SSH 终端后重试"); return; }
+                if(checkingPair) { motorState("idle","正在配对，请查看手机系统提示"); return; }
+                if(gatt.getDevice().getBondState()!=BluetoothDevice.BOND_BONDED) {
+                    BluetoothGattCharacteristic check=gatt.getService(SERVICE).getCharacteristic(PAIR_CHECK);
+                    if(check==null || !gatt.readCharacteristic(check)) {
+                        motorState("idle","无法发起安全配对，请检查板端版本后重连"); return;
+                    }
+                    checkingPair=true;
+                    motorState("idle","首次绑定：请在手机系统提示中输入 SSH 终端的配对码。配对不会启动电机。");
+                    timer(120000,()->reset("配对超时，电机未启动，请重新连接"));
+                    return;
+                }
+                session=new byte[8]; random.nextBytes(session); stopping=false;
+            } else if(op!=2 || session==null || stopping || writing) return;
+            motorWrite(op,value);
+        }); }
         @JavascriptInterface public void connection() { ui.post(() -> {
             if (dead) return;
             if (gatt != null || scanning != null) reset("已断开连接");
             else begin();
         }); }
-        @JavascriptInterface public void preset(int tenths) { ui.post(() -> {
-            if (dead || event == null || tenths < 0 || tenths > 50) return;
-            if (queue.size() >= 64) { reset("发送队列已满，请重新连接"); return; }
-            queue.add(new byte[]{3, 3, (byte)tenths, 0, (byte)++sequence});
-            if (!writing) send();
-        }); }
         @JavascriptInterface public void turn(int delta, int from, int to) { ui.post(() -> {
-            if (dead || event == null || (delta != 1 && delta != -1) ||
+            if (dead || checkingPair || session!=null || event == null || (delta != 1 && delta != -1) ||
                     from < 0 || from >= 7 || to != (from + delta + 7) % 7) return;
             if (queue.size() >= 64) { reset("切换过快，发送队列已满。请重新连接"); return; }
             queue.add(new byte[]{2,(byte)(delta == 1 ? 1 : 2),(byte)from,(byte)to,(byte)++sequence});
             if (!writing) send();
         }); }
+    }
+    private void motorState(String phase,String message) {
+        if(!dead) web.evaluateJavascript("window.motorReply && motorReply("+JSONObject.quote(phase)+","+JSONObject.quote(message)+")",null);
+    }
+    private void motorWrite(int op,int value) {
+        byte[] p=new byte[11]; p[0]=0x44; p[1]=(byte)op; p[2]=(byte)value;
+        System.arraycopy(session,0,p,3,8); queue.add(p); if(!writing) send();
+    }
+    private void stopMotor() {
+        if(session!=null && !stopping) { stopping=true; motorWrite(3,0); }
     }
 
     private void render() {
@@ -257,35 +299,49 @@ public final class MainActivity extends Activity {
             if(g!=gatt) return;
             BluetoothGattService svc=g.getService(SERVICE);
             event=svc==null?null:svc.getCharacteristic(EVENT);
+            motor=svc==null?null:svc.getCharacteristic(MOTOR);
             if(result!=0 || event==null || (event.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE)==0) {
                 reset("设备没有可写的训练卡服务"); return;
             }
             clearTimer(); sequence=0;
             state("已连接 FitDeck","现在滑动卡片，查看板端日志","断开");
         }); }
+        @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,int result) { ui.post(()->{
+            if(g!=gatt || !checkingPair || !PAIR_CHECK.equals(c.getUuid())) return;
+            checkingPair=false; clearTimer();
+            motorState("idle",result==0 ? "安全连接已建立。核对台架和目标后，再点开始调试。" : "未完成安全配对，电机未启动；请检查 SSH 终端后重试");
+        }); }
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int result) { ui.post(()->{
-            if(g!=gatt || !writing || !EVENT.equals(c.getUuid())) return;
-            if(result!=0) { reset("板端未确认写入（"+result+"），请确认已更新 PINX 板端脚本"); return; }
-            clearTimer(); byte[] sent=queue.remove(); writing=false;
-            if (sent[0] == 3) {
-                web.evaluateJavascript("window.presetAck && presetAck(" + sent[2] + ")", null);
-                state("已连接 FitDeck","板端收到预设 " + (sent[2]/10.0) + " kg · 未驱动电机","断开");
-            } else {
-                state("已连接 FitDeck","板端已收到 · 第 "+(sent[3]+1)+" 张","断开");
-            }
+            if(g!=gatt || !writing || queue.isEmpty()) return;
+            byte[] packet=queue.element(); boolean control=packet[0]==0x44;
+            if(!(control?MOTOR:EVENT).equals(c.getUuid())) return;
+            if(control && result!=0) { reset("电机命令未确认，请检查配对、板端日志与电源"); return; }
+            if(result!=0 && packet[0]!=3) { reset("板端未确认写入（"+result+"），请确认已更新 PINX 板端脚本"); return; }
+            clearTimer(); queue.remove(); writing=false;
+            if(control) {
+                if(packet[1]==3) { session=null; stopping=false; motorState("idle","板端已结束会话；请确认实际卸力"); }
+                else if(!stopping) motorState("active","板端已接收目标；不是实测轴矩");
+            } else if(packet[0]==3) {
+                // 1.5 板端不识别 kg 预设；不因此断开翻页或台架调试。
+                web.evaluateJavascript(result==0 ? "window.presetAck?.("+packet[2]+")" : "window.presetRejected?.()",null);
+            } else state("已连接 FitDeck","板端已收到 · 第 "+(packet[3]+1)+" 张","断开");
             if(!queue.isEmpty()) send();
         }); }
     };
     private void send() {
         writing=true;
         try {
-            event.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-            event.setValue(queue.element());
-            if (!gatt.writeCharacteristic(event)) { reset("发送未启动，请重新连接"); return; }
-            timer(7000,()->reset("没有收到板端确认，请查看 SSH 终端后重连"));
+            boolean control=queue.element()[0]==0x44;
+            BluetoothGattCharacteristic ch=control?motor:event;
+            ch.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+            ch.setValue(queue.element());
+            if (!gatt.writeCharacteristic(ch)) { reset("发送未启动，请重新连接"); return; }
+            timer(control?3000:7000,()->reset("没有收到板端确认，请查看 SSH 终端后重连"));
         } catch(RuntimeException e) { reset("发送失败，请检查蓝牙"); }
     }
     private void reset(String msg) {
+        if(session!=null) motorState("idle","通信中断，未确认卸力；必要时立即硬断电");
+        session=null; stopping=false; checkingPair=false; motor=null;
         stopScan(); BluetoothGatt old=gatt; gatt=null; event=null; queue.clear(); writing=false;
         if (old!=null) {
             try { old.disconnect(); } catch(RuntimeException ignored) {}
@@ -297,6 +353,10 @@ public final class MainActivity extends Activity {
         web.evaluateJavascript("window.pinxBack ? window.pinxBack() : false", value -> {
             if (!dead && !"true".equals(value)) super.onBackPressed();
         });
+    }
+    @Override public void onResume() { super.onResume(); foreground=true; }
+    @Override public void onPause() {
+        foreground=false; stopMotor(); super.onPause();
     }
     @Override public void onDestroy() {
         dead=true; reset(""); ui.removeCallbacksAndMessages(null);

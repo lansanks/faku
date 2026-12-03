@@ -27,9 +27,14 @@ const metrics=items=>'<div class="metrics">'+items.map(([l,v,u])=>`<div><small>$
 const section=(s,right='')=>`<div class="row section"><h2>${s}</h2>${right}</div>`
 const device=()=>`<button class="pair" onclick="pair()"><span class="orange">${icon('bt',18)}</span>${paired?deviceName+' · 模拟':'匹配设备'}</button>`
 function screen(body,foot='',title='',back=''){
- unmountDeck();clearInterval(timer)
+ if(app.dataset.page==='debug' && page!=='debug')stopDebug();
+ unmountTorque();unmountDeck();clearInterval(timer)
  document.title='PINX · '+(title||(page==='me'?'我的':'运动'))
  app.dataset.page=page;app.innerHTML=`<header>${title?`<button aria-label="返回" onclick="${back}">${icon('back')}</button><strong>${title}</strong>${symbol}`:logo+device()}</header><main>${body}</main>${foot?'<footer>'+foot+'</footer>':`<nav>${[['home','sport','运动'],['me','me','我的']].map(([id,i,label])=>`<button class="${page===id?'active':''}" onclick="home('${id}')">${icon(i,24)}${label}</button>`).join('')}</nav>`}`
+ if(page==='home'){
+   app.querySelector('#preset').insertAdjacentHTML('afterend',
+     `<button class="record row debug-entry" onclick="openDebug()"><strong>调试模式</strong><small>电机台架 ${icon('next',16)}</small></button>`);
+ }
  if(window.pinxSync)window.pinxSync()
  else if(page==='home')syncStatus()
 }

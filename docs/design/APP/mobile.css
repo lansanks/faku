@@ -51,7 +51,7 @@ header .pair{font-weight:500;letter-spacing:.02em;padding:8px 13px;gap:6px;backg
 .primary,nav button.active,.go{color:#0B0B0C;background:var(--o)}
 @media(prefers-reduced-motion:reduce){.steps i{transition:none}}
 
-/* Keep both pickers in the document so WebView never opens a system dialog. */
+.torque{flex:none;background:#101011;border-top:1px solid #333335;padding:10px 20px 7px}
 .filterButton{display:inline-flex;align-items:center;justify-content:space-between;gap:11px;color:#fafafa;background:#212123;border:1px solid #ffffff20;border-radius:24px;padding:0 12px 0 16px;font-size:14px;min-height:38px}
 .filterButton svg{transform:rotate(90deg);transition:transform .18s}
 .filterButton[aria-expanded=true] svg{transform:rotate(-90deg)}
@@ -61,8 +61,6 @@ header .pair{font-weight:500;letter-spacing:.02em;padding:8px 13px;gap:6px;backg
 .filterMenu button[aria-selected=true]:after{content:"";width:6px;height:11px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg) translateY(-2px)}
 .filterMenu button:focus-visible,.filterButton:focus-visible{outline:1px solid var(--o);outline-offset:-2px}
 @media(hover:hover){.filterMenu button:hover{background:#ffffff12}}
-
-/* Keep hands and cable attachments clear of the card caption. */
 .deck #track{height:auto;min-height:0}
 .deck #track::before{content:"";display:block;padding-top:62.5%;height:64px;box-sizing:content-box}
 .photo>.art,.hero.mini>.art{bottom:64px;transform-origin:50% 15%}
@@ -71,3 +69,19 @@ header .pair{font-weight:500;letter-spacing:.02em;padding:8px 13px;gap:6px;backg
 .hero.mini::after{content:"";display:block;padding-top:62.5%;height:64px;box-sizing:content-box}
 .thumb .tile1,.avatar .tile1{left:-49%}
 .thumb .tile2,.avatar .tile2{left:-7%}
+.torque-head{display:flex;align-items:baseline;gap:8px}
+.torque-head label{font-size:15px;font-weight:650}.torque-head small{color:#aaa;font-size:11px}
+.torque-reading{margin-left:auto;color:#bebebe;font-size:12px}
+.torque-reading b{font-size:23px;font-weight:700;font-variant-numeric:tabular-nums;color:#ff7734}
+.torque-track{position:relative;height:48px}
+.torque-track canvas,.torque-track input{position:absolute;inset:0;width:100%;height:100%;margin:0}
+.torque-track input{appearance:none;-webkit-appearance:none;background:transparent;opacity:0;cursor:ew-resize;touch-action:none}
+.torque-track input::-webkit-slider-thumb{-webkit-appearance:none;width:4px;height:48px}
+.torque-track input::-moz-range-thumb{width:4px;height:48px}
+.torque-track:focus-within{outline:1px solid #ff8b52;outline-offset:2px;border-radius:4px}
+.torque-track:has(input:not(:focus-visible)){outline:none}
+.debug-entry{margin-top:8px}.debug-entry small{display:flex;align-items:center;gap:6px}
+#debug-start:not(:disabled){background:#ff782f;color:#120b06}
+#debug-stop:not(:disabled){background:#ae302b;color:white}
+.torque-ends{display:flex;justify-content:space-between;color:#aaa;font-size:11px;font-variant-numeric:tabular-nums;margin-top:2px}
+@media(max-height:540px){.torque{padding-block:4px}.torque-reading b{font-size:18px}}

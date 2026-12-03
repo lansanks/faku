@@ -3,12 +3,13 @@ const clampStep=v=>Math.max(0,Math.min(50,Math.round(v)))
 let savedStep=clampStep(Number(localStorage.pinxStep??25)),previewStep=savedStep
 if(!Number.isFinite(savedStep))savedStep=previewStep=25
 extra=savedStep/10
-let acknowledged=null,inFlight=null
+let acknowledged=null,inFlight=null,presetFailed=false
 const kg=v=>(v/10).toFixed(1)
 function statusText(){
  if(!window.Deck)return '本机预设 · 模拟'
  if(!paired)return '本机预设 · 未连接'
  if(inFlight!==null)return '正在发送…'
+ if(presetFailed)return '仅本机保存 · 点击重试'
  if(acknowledged===savedStep)return '板端已接收'
  return '发送至设备'
 }
@@ -31,7 +32,7 @@ function commitStep(v){
  if(!paired)return
  savedStep=previewStep=clampStep(v);extra=savedStep/10;localStorage.pinxStep=savedStep
  if(window.Deck&&paired&&typeof Deck.preset==='function'){
-  inFlight=savedStep;Deck.preset(savedStep)
+  presetFailed=false;inFlight=savedStep;Deck.preset(savedStep)
  }
  syncStatus()
 }
@@ -39,6 +40,7 @@ window.presetAck=(v)=>{
  if(v===inFlight){acknowledged=v;inFlight=null}
  syncStatus()
 }
+window.presetRejected=()=>{inFlight=null;acknowledged=null;presetFailed=true;syncStatus()}
 function drawValue(v,feedback=false){
  const next=clampStep(v)
  if(feedback&&paired&&next!==previewStep)interactionSound('detent')

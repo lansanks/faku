@@ -6,6 +6,8 @@ import sys
 
 SERVICE = "af619001-fb80-42d2-b745-0ee457aa0410"
 EVENT = "af619002-fb80-42d2-b745-0ee457aa0410"
+MOTOR = "af619003-fb80-42d2-b745-0ee457aa0410"
+PAIR_CHECK = "af619004-fb80-42d2-b745-0ee457aa0410"
 CARDS = ("杠铃硬拉", "战绳训练", "杠铃上举")
 PINX_CARDS = ("高位下拉", "坐姿划船", "绳索面拉", "龙门架夹胸", "绳索下压", "拉索弯举", "单臂侧平举")
 
@@ -32,12 +34,20 @@ def log(message):
     print(f"[{datetime.now().astimezone().isoformat(timespec='milliseconds')}] {message}", flush=True)
 
 
-def serve(adapter):
+def serve(adapter, cards_only=False, port="/dev/ttyUSB0"):
     import dbus
     import dbus.service
     from dbus.mainloop.glib import DBusGMainLoop
     from gi.repository import GLib
     import signal
+    controller = None
+    if not cards_only:
+        from pathlib import Path
+        from phone_owner import PhoneOwner
+        from motor_session import MotorSession
+        owner = PhoneOwner(Path.home() / ".config/pinx/motor-phone")
+        controller = MotorSession(port, log)
+    motor_path = None
 
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
@@ -55,6 +65,8 @@ def serve(adapter):
     if not choices:
         raise RuntimeError("未找到兼有 GATT 服务和 LE 广播能力的适配器。请检查 bluetoothctl list、rfkill 和板载蓝牙驱动。")
     device = bus.get_object(bluez, choices[0])
+    def identity_of(path):
+        return dbus.Interface(bus.get_object(bluez, path), props).GetAll(bluez + ".Device1")
     if not dbus.Interface(device, props).Get(bluez + ".Adapter1", "Powered"):
         raise RuntimeError("蓝牙未开启。请先运行 bluetoothctl power on。")
 
@@ -92,7 +104,46 @@ def serve(adapter):
     class App(dbus.service.Object):
         @dbus.service.method(om, out_signature="a{oa{sa{sv}}}")
         def GetManagedObjects(self):
-            return {svc: {gs: Service.values}, char: {gc: Characteristic.values}}
+            tree = {svc: {gs: Service.values}, char: {gc: Characteristic.values}}
+            if controller:
+                tree[svc + "/char1"] = {gc: MotorCharacteristic.values}
+                tree[svc + "/char2"] = {gc: PairCheck.values}
+            return tree
+
+    class PairCheck(Properties):
+        iface = gc
+        values = {"Service": dbus.ObjectPath(svc), "UUID": PAIR_CHECK,
+                  "Flags": dbus.Array(["encrypt-authenticated-read"], signature="s")}
+
+        @dbus.service.method(gc, in_signature="a{sv}", out_signature="ay")
+        def ReadValue(self, options):
+            # 仅触发系统配对，无论配对多久都不缓存或重放电机启动指令。
+            return dbus.Array([1], signature="y")
+
+    class MotorCharacteristic(Properties):
+        iface = gc
+        values = {"Service": dbus.ObjectPath(svc), "UUID": MOTOR,
+                  "Flags": dbus.Array(["encrypt-authenticated-write"], signature="s")}
+
+        @dbus.service.method(gc, in_signature="aya{sv}", out_signature="", sender_keyword="sender")
+        def WriteValue(self, value, options, sender=None):
+            nonlocal motor_path
+            if sender != bus.get_name_owner(bluez):
+                raise dbus.exceptions.DBusException("仅接受蓝牙服务转交的请求", name=bluez + ".Error.NotAuthorized")
+            path = str(options.get("device", ""))
+            if not path.startswith(choices[0] + "/dev_"):
+                raise dbus.exceptions.DBusException("缺少设备身份", name=bluez + ".Error.NotAuthorized")
+            if not owner.allows(identity_of(path)):
+                raise dbus.exceptions.DBusException("不是本机绑定的手机", name=bluez + ".Error.NotAuthorized")
+            try:
+                if options.get("offset", 0):
+                    raise ValueError("不支持分段控制包")
+                controller.command(bytes(value))
+                motor_path = path
+            except ValueError as exc:
+                controller.halt(wait=False)
+                log(f"调试写入拒绝：{exc}")
+                raise dbus.exceptions.DBusException(str(exc), name=bluez + ".Error.Failed")
 
     class Advertisement(Properties):
         iface = ad
@@ -103,8 +154,49 @@ def serve(adapter):
         def Release(self):
             log("蓝牙广播已释放")
 
+    agent_iface = bluez + ".Agent1"
+    agent_path = "/org/fitnessdeck/pairing"
+    class PairingAgent(dbus.service.Object):
+        @dbus.service.method(agent_iface, in_signature="ouq", out_signature="", sender_keyword="sender")
+        def DisplayPasskey(self, path, passkey, entered, sender=None):
+            if (sender != bus.get_name_owner(bluez) or not str(path).startswith(choices[0] + "/dev_")
+                    or owner.address):
+                raise dbus.exceptions.DBusException("拒绝绑定", name=bluez + ".Error.Rejected")
+            owner.displayed(path)
+            if not entered:
+                log(f"仅在你正在绑定的手机上输入配对码：{int(passkey):06d}。不要分享此码。")
+
+        @dbus.service.method(agent_iface, in_signature="", out_signature="", sender_keyword="sender")
+        def Cancel(self, sender=None):
+            if sender == bus.get_name_owner(bluez):
+                owner.candidates.clear()
+
+        @dbus.service.method(agent_iface, in_signature="", out_signature="")
+        def Release(self):
+            pass
+
     # 保持导出的对象存活，异步注册以便 BlueZ 能回调读取对象树。
     exported = (App(bus, app), Service(bus, svc), Characteristic(bus, char), Advertisement(bus, adv))
+    if controller:
+        exported += (MotorCharacteristic(bus, svc + "/char1"), PairCheck(bus, svc + "/char2"))
+        def link_changed(iface, changes, invalidated, path=None):
+            if iface != bluez + ".Device1" or not str(path).startswith(choices[0] + "/dev_"):
+                return
+            if str(path) == motor_path and any(k in invalidated or k in changes and not changes[k]
+                                                for k in ("Connected", "Paired")):
+                controller.halt(wait=False)
+            if "Connected" in changes and not changes["Connected"]:
+                owner.candidates.pop(str(path), None)
+            if changes.get("Paired") and str(path) in owner.candidates:
+                try:
+                    if owner.paired(path, identity_of(path)):
+                        log("调试手机绑定成功，以后直接连接即可。")
+                        if restore_pairable:
+                            adapter_props.Set(bluez + ".Adapter1", "Pairable", dbus.Boolean(False))
+                except Exception as exc:
+                    log(f"绑定失败，电机控制未开放：{exc}")
+        bus.add_signal_receiver(link_changed, signal_name="PropertiesChanged", dbus_interface=props,
+                                bus_name=bluez, path_keyword="path")
     loop = GLib.MainLoop()
     gm, am = dbus.Interface(device, gatt), dbus.Interface(device, advmgr)
     active = set()
@@ -116,26 +208,54 @@ def serve(adapter):
 
     def ready():
         active.add("adv")
-        log(f"FitDeck 就绪（{choices[0]}），请在 App 点击「连接板子」。Ctrl+C 退出。")
+        log(f"FitDeck 就绪（{choices[0]}），请在 App 点击「连接设备」。Ctrl+C 退出。")
+        if controller and not owner.address:
+            log("首次电机调试时请保持此终端打开，手机会提示蓝牙配对。")
 
     def registered():
         active.add("app")
         am.RegisterAdvertisement(adv, {}, reply_handler=ready, error_handler=failed)
 
     def stop(*_):
+        if controller:
+            controller.halt(wait=False)
         loop.quit()
         return False
 
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, stop)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, stop)
-    gm.RegisterApplication(app, {}, reply_handler=registered, error_handler=failed)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGHUP, stop)
+    agent_manager = None
+    restore_pairable = False
     try:
+        if controller and not owner.address:
+            exported += (PairingAgent(bus, agent_path),)
+            manager = dbus.Interface(bus.get_object(bluez, "/org/bluez"), bluez + ".AgentManager1")
+            adapter_props = dbus.Interface(device, props)
+            restore_pairable = not adapter_props.Get(bluez + ".Adapter1", "Pairable")
+            manager.RegisterAgent(agent_path, "DisplayOnly")
+            agent_manager = manager
+            manager.RequestDefaultAgent(agent_path)
+            adapter_props.Set(bluez + ".Adapter1", "Pairable", dbus.Boolean(True))
+        gm.RegisterApplication(app, {}, reply_handler=registered, error_handler=failed)
         loop.run()
     finally:
+        if controller:
+            controller.halt()
+        # 对象归当前 D-Bus 连接所有，进程关闭时 BlueZ 也会释放。单项注销繁忙不能跳过后续清理。
+        def cleanup(label, fn, *args):
+            try:
+                fn(*args)
+            except dbus.exceptions.DBusException as exc:
+                log(f"退出清理（{label}）：{exc.get_dbus_name()}")
         if "adv" in active:
-            am.UnregisterAdvertisement(adv)
+            cleanup("广播", am.UnregisterAdvertisement, adv)
         if "app" in active:
-            gm.UnregisterApplication(app)
+            cleanup("服务", gm.UnregisterApplication, app)
+        if agent_manager:
+            if restore_pairable and adapter_props.Get(bluez + ".Adapter1", "Pairable"):
+                cleanup("恢复配对开关", adapter_props.Set, bluez + ".Adapter1", "Pairable", dbus.Boolean(False))
+            cleanup("配对代理", agent_manager.UnregisterAgent, agent_path)
     if errors:
         raise RuntimeError(errors[0])
 
@@ -143,9 +263,11 @@ def serve(adapter):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adapter", help="指定适配器，例如 hci0")
+    parser.add_argument("--cards-only", action="store_true", help="只提供翻页日志，不开放电机调试或配对")
+    parser.add_argument("--port", default="/dev/ttyUSB0")
     args = parser.parse_args()
     try:
-        serve(args.adapter)
+        serve(args.adapter, args.cards_only, args.port)
     except Exception as err:
         log(f"启动或运行失败：{err}。请检查 bluez、python3-dbus、python3-gi 及 bluetooth 服务。")
         sys.exit(1)
