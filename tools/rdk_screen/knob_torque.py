@@ -15,6 +15,8 @@ from bridge_state import Decoder, State, TOGGLE, selector_probe
 
 HERE = Path(__file__).resolve().parent
 PROBE = selector_probe()
+POLL = .04
+WAIT_SCREEN = 5.
 LEASE = .25
 SESSION = 60.
 
@@ -105,26 +107,23 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
             failures.append(exc)
         finally:
             state.stop("电机控制线程已退出")
-    pending = previous = None
-    probe_at = 0.
-    opened = time.monotonic()
+    previous = None
+    opened = probe_at = state.clock()
+    awaiting = False
     try:
         while not state.stopped():
-            now = time.monotonic()
-            if now - (state.last if state.last is not None else opened) >= (LEASE if state.last is not None else 5.):
-                state.stop("旋钮无有效应答")
+            now = state.clock()
+            # 出力后的 250 ms 看门狗由 stopped() 和电机线程独立检查。
+            if state.started is None and now - (state.last if state.last is not None else opened) >= WAIT_SCREEN:
+                state.stop("待确认：连续 5 秒无有效编码器应答，请检查屏幕通信")
                 break
-            # 同时只保留一次未应答查询，避免积压的屏幕消息持续续租。
-            if pending is None and now >= probe_at:
+            # 丢帧不阻塞下一轮，也不追发过期的查询。每轮最多采纳一条合法应答。
+            if now >= probe_at:
                 screen.write(PROBE)
-                pending, probe_at = now, now + .04
-            elif pending is not None and now-pending >= LEASE:
-                state.stop("编码器查询超时")
-                break
+                awaiting, probe_at = True, now + POLL
             for body in decoder.feed(screen.read(256)):
-                if (len(body) == 7 and body[:5] == PROBE[3:8] and pending is not None
-                        and time.monotonic()-pending < LEASE):
-                    pending = None
+                if len(body) == 7 and body[:5] == PROBE[3:8] and awaiting:
+                    awaiting = False
                     state.sample(int.from_bytes(body[5:], "big"))
                 elif len(body) in (5, 33) and body[0] == 0x41:
                     if (TOGGLE, 1) in struct.iter_unpack(">HH", body[1:]):

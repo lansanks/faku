@@ -75,12 +75,16 @@ class Mapping(unittest.TestCase):
             index = last_step = 0
             data = b""
             clicked = falling = False
+            dropped = False
             def write(self, data):
                 if data != k.PROBE:
                     self.last_step = int.from_bytes(data[6:8], 'big')
                     return
                 if self.falling and fake.values[-1:] == [driver.raw_target(.016)]:
                     return  # 失联时保持端口打开，但没有有效应答
+                if self.clicked and not self.dropped:
+                    self.dropped = True
+                    return  # 已解锁时偶发漏一帧，不应退出
                 if self.clicked:
                     if fake.values[-1:] == [driver.raw_target(.040)]:
                         self.falling = True
@@ -105,4 +109,36 @@ class Mapping(unittest.TestCase):
         self.assertEqual(max(fake.values), driver.raw_target(.040))
         self.assertEqual(fake.values[-1], 0)
         self.assertTrue(screen.falling)
+        self.assertTrue(screen.dropped)
         self.assertEqual(screen.last_step, 0)
+
+    def test_waiting_recovers_at_zero_then_times_out_on_noise(self):
+        now = 0.
+        state = k.Knob(lambda: now)
+        observed = []
+        class Screen:
+            count = 0
+            data = b""
+            def write(self, data):
+                if data != k.PROBE:
+                    observed.append(state.step)
+                    return
+                self.count += 1
+                # 首帧丢失；中途静默超过 250 ms，恢复时索引重建而不是加力。
+                index = {3: 10, 4: 11, 18: 5}.get(self.count)
+                body = k.PROBE[3:8]+struct.pack('>H', index or 0)
+                packet = frame(body)
+                self.data = packet if index is not None else packet[:-1]+bytes([packet[-1]^1])
+            def read(self, _):
+                nonlocal now
+                now += .01
+                self.assert_deadline()
+                data, self.data = self.data, b""
+                return data
+            def assert_deadline(self):
+                if now > 7:
+                    raise AssertionError("无有效数据时没有结束")
+        self.assertEqual(k.serve(Screen(), state, ()), 1)
+        self.assertEqual(observed[:3], [0, 1, 0])
+        self.assertIn('5 秒', state.reason)
+        self.assertIsNone(state.started)
