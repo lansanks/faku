@@ -1,0 +1,108 @@
+import json
+import struct
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import knob_torque as k
+from bridge_state import TOGGLE, frame
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "rdk-x5-m0701a"))
+import constant_torque as driver
+from test_constant_torque import Motor
+from test_m0701a import emulator
+
+
+class Mapping(unittest.TestCase):
+    def test_all_steps(self):
+        self.assertEqual([round(k.torque(i)*1000) for i in range(51)], list(range(0, 401, 8)))
+        for bad in (-1, 51, 2.5, True):
+            with self.assertRaises(ValueError):
+                k.torque(bad)
+
+    def test_interlocks(self):
+        now = 0.
+        s = k.Knob(lambda: now)
+        s.click()
+        self.assertIsNone(s.started)
+        s.sample(15)
+        now = .1
+        s.sample(0)
+        self.assertEqual(s.step, 1)
+        for i in range(7):
+            now += .1
+            s.sample(0)
+        s.click()
+        self.assertIsNone(s.started)  # 非零档位不允许解锁
+        s.sample(15)
+        for i in range(7):
+            now += .1
+            s.sample(15)
+        s.click()
+        self.assertIsNotNone(s.started)
+        s.sample(1)
+        self.assertEqual(s.target(), .016)
+        now += .26
+        s.sample(2)
+        s.click()
+        self.assertTrue(s.stopped())
+        self.assertEqual(s.target(), 0)
+
+    def test_jump_and_session_limit(self):
+        for index in (4, 8, 16):
+            state = k.Knob()
+            state.sample(0)
+            state.sample(index)
+            self.assertTrue(state.stopped())
+        now = 1.
+        state = k.Knob(lambda: now)
+        for i in range(7):
+            now += .1
+            state.sample(0)
+        state.click()
+        for i in range(601):
+            now += .1
+            state.sample(0)
+        self.assertTrue(state.stopped())
+
+    def test_screen_to_rs485_then_screen_loss(self):
+        state, fake = k.Knob(), Motor()
+        fake.mode = driver.CURRENT
+        tiles = json.loads((k.HERE/"tile_map.json").read_text())
+        class Screen:
+            index = last_step = 0
+            data = b""
+            clicked = falling = False
+            def write(self, data):
+                if data != k.PROBE:
+                    self.last_step = int.from_bytes(data[6:8], 'big')
+                    return
+                if self.falling and fake.values[-1:] == [driver.raw_target(.016)]:
+                    return  # 失联时保持端口打开，但没有有效应答
+                if self.clicked:
+                    if fake.values[-1:] == [driver.raw_target(.040)]:
+                        self.falling = True
+                    self.index = 2 if self.falling else min(5, self.index+1)
+                self.data += frame(k.PROBE[3:8]+struct.pack('>H', self.index))
+                if not self.clicked and state.still and time.monotonic()-state.still > .55:
+                    self.data += frame(struct.pack('>BHH', 0x41, TOGGLE, 1))
+                    self.clicked = True
+            def read(self, _):
+                time.sleep(.005)
+                if time.monotonic() > deadline:
+                    raise AssertionError("端到端模拟超时")
+                data, self.data = self.data, b""
+                return data
+        screen = Screen()
+        deadline = time.monotonic()+6
+        with emulator(fake) as (fd, _), patch.object(driver.m, "PERIOD", .002):
+            result = k.serve(screen, state, tiles, motor_port="模拟电机",
+                             run_motor=lambda s, _: driver.run(fd, s.stopped, live_target=s.target))
+        self.assertEqual(result, 1)
+        self.assertIn("超时", state.reason)
+        self.assertEqual(max(fake.values), driver.raw_target(.040))
+        self.assertEqual(fake.values[-1], 0)
+        self.assertTrue(screen.falling)
+        self.assertEqual(screen.last_step, 0)
