@@ -1,0 +1,47 @@
+# 旋钮屏 ↔ RDK X5 联调桥
+
+旋钮屏（LT268B，240×240）通过 UART 接 RDK X5，板端持有唯一状态，并可选地把状态发给手机。
+**本目录是屏幕联调用的板端程序**，协议与 `fitness-deck/board/fitness_board.py` 保持一致并向后兼容；
+电机不参与，不打开 RS485。
+
+## 快速开始（板端）
+
+```bash
+scp uart_ble_bridge.py bridge_state.py ble_support.py run_bench.sh \
+    sunrise@192.168.127.10:~/innox-link-encoder/
+ssh sunrise@192.168.127.10 'chmod +x ~/innox-link-encoder/run_bench.sh && ~/innox-link-encoder/run_bench.sh start'
+```
+
+`run_bench.sh` 支持 `start`（含蓝牙）、`start-noble`（纯屏控，不开蓝牙）、`stop`、`status`。
+默认参数需要屏端工程 `innox-240-design-compact` 生成的 `tile_map.json`（见下）。
+
+## 两条链路
+
+| 链路 | 参数 | 内容 |
+| --- | --- | --- |
+| 屏 ↔ 板 | `57600 8N1`，`AA BB` 帧头，CRC16/MODBUS | 板写 `0x2052` 起 10 个字（当前值、模式、设定、7 块刻度）；屏回旋钮 16 档索引 `0x205C` 和双击 `0x2051` |
+| 板 ↔ 手机 | BLE，广播名 `FitDeck`，`af619001…` | 兼容 PINX App：`[3,3,阻力×10,0,seq]` 预设；`[ver,dir,from,to,seq]` 卡片仅记录 |
+
+调试用状态通道：服务 `70a20001…`，特征 `70a20002…`（read + notify），ASCII `S,seq,mode,target,current,assist,online`。
+详见 [INTERFACE_ONE_PAGER.md](INTERFACE_ONE_PAGER.md)。
+
+## 屏端工程
+
+`make_design_screen.py` 按 `docs/design/knob` 生成 240×240 资源，`make_compact_screen.py` 再把刻度拆成
+可复用图块（镜像从 7.06 MB 降到 2.46 MB）。生成后用厂商 UI Editor 打开工程编译，只更新外部 Flash。
+
+生成的图片、`11.uiprj` 和 `UartTFT-II_Flash.bin` 不入库（体积大、且需厂商工具编译），按脚本重新生成即可。
+编码器 16 项的配置方法见 [ENCODER_INPUT.md](ENCODER_INPUT.md)。
+
+## 测试
+
+```bash
+python3 -B -m unittest -v      # 板端协议与资源合成
+node --test test_phone_snapshot.mjs   # 手机端解析与订阅顺序
+```
+
+## 已验证 / 未验证
+
+- 已验证：真屏显示刷新、旋钮逐格 0.1 kg 调档、双击切模式、板端重启与屏幕断电重插后自动恢复、
+  蓝牙断开不影响屏幕链路、广播名与服务 UUID 可被扫描。
+- 未验证：手机 App 端到端写入（需要手机）、电机与 RS485（本轮不接）。
