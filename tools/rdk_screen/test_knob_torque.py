@@ -50,22 +50,28 @@ class Mapping(unittest.TestCase):
         self.assertTrue(s.stopped())
         self.assertEqual(s.target(), 0)
 
-    def test_jump_and_session_limit(self):
+    def test_invalid_index_jump_stops(self):
         for index in (4, 8, 16):
             state = k.Knob()
             state.sample(0)
             state.sample(index)
             self.assertTrue(state.stopped())
-        now = 1.
+
+    def test_valid_feedback_continues_until_manual_stop(self):
+        now = 0.
         state = k.Knob(lambda: now)
-        for i in range(7):
-            now += .1
-            state.sample(0)
+        state.sample(0)
+        state.sample(1)
         state.click()
-        for i in range(601):
-            now += .1
-            state.sample(0)
+        for i in range(2401):
+            now = i*.05
+            state.sample(1)
+            self.assertEqual(state.motor_target(), .008)
+            state.encoder(now, 123, 0)
+        self.assertFalse(state.stopped())
+        state.stop("终端请求停止")
         self.assertTrue(state.stopped())
+        self.assertEqual(state.motor_target(), 0.)
 
     def test_motor_angle_feedback_controls_next_drive_command(self):
         now = 0.

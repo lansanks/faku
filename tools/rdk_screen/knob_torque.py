@@ -19,7 +19,6 @@ PROBE = selector_probe()
 POLL = .04
 WAIT_SCREEN = 5.
 LEASE = .25
-SESSION = 60.
 ENCODER_TIMEOUT = .50
 REPORT_INTERVAL = .25
 
@@ -52,8 +51,6 @@ class Knob:
             if self.started is not None:
                 if now - self.last >= LEASE:
                     self.stop("旋钮通信超时")
-                elif now - self.started >= SESSION:
-                    self.stop("本次调试已满 60 秒")
                 elif self.encoder_seen is not None and now - self.encoder_seen >= ENCODER_TIMEOUT:
                     self.stop("电机编码器连续 0.5 秒无可用角度采样")
             return bool(self.reason)
@@ -197,7 +194,7 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
         print("已结束："+state.reason, flush=True)
     if failures:
         raise RuntimeError(f"电机异常：{failures[0]}；请切断独立电源并检查") from failures[0]
-    return 0 if state.reason in ("终端请求停止", "本次调试已满 60 秒") else 1
+    return 0 if state.reason == "终端请求停止" else 1
 
 
 def main():
