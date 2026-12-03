@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>INNOX 三端联调</title>
+<style>body{font:16px system-ui;background:#10211e;color:#ecfff7;margin:1.4rem auto;padding:0 1rem;max-width:34rem} button{font:inherit;padding:.65rem;margin:.2rem} dt{margin-top:.7rem} dd{font-size:1.4rem;margin-left:0}small{color:#b5ccc3}</style>
+<h1>INNOX 三端联调</h1><p>模拟数据 · 不控制电机</p>
+<button id="connect">连接 RDK</button><button id="disconnect" disabled>断开</button>
+<p id="message" role="status">未连接</p>
+<dl><dt>旋钮屏</dt><dd id="link">—</dd><dt>模式</dt><dd id="mode">—</dd><dt>设定 / 当前附加 / 已助力</dt><dd id="values">—</dd><dt>状态序号</dt><dd id="seq">—</dd></dl>
+<small>使用支持 Web Bluetooth 的浏览器和 HTTPS；此页面只读与订阅，不向设备写指令。</small>
+<script type="module">
+import { decodeSnapshot, startSnapshotStream } from './phone_snapshot.mjs';
+const $ = id => document.getElementById(id);
+const service = 'af619001-fb80-42d2-b745-0ee457aa0410';
+const state = '70a20002-65a9-4edd-a3f1-fa6bf01230ab';
+let device, generation = 0;
+function reset(message) {
+  generation++;
+  $('message').textContent = message;
+  for (const id of ['link','mode','values','seq']) $(id).textContent = '—';
+  $('connect').disabled = false;
+  $('disconnect').disabled = true;
+}
+function render(view) {
+  const s = decodeSnapshot(view);
+  $('link').textContent = s.online ? '在线' : '离线（以下为上次状态）';
+  $('mode').textContent = s.mode ? '预加载助力' : '恒定阻力';
+  $('values').textContent = [s.target,s.current,s.assist].map(n => `${(n/10).toFixed(1)} kg`).join(' / ');
+  $('seq').textContent = s.seq;
+  $('message').textContent = '已连接 · 模拟数据';
+}
+$('disconnect').onclick = () => { device?.gatt.disconnect(); reset('已断开'); };
+$('connect').onclick = async () => {
+  if (!navigator.bluetooth) { reset('此环境不支持 Web Bluetooth，请改用 nRF Connect。'); return; }
+  const attempt = ++generation;
+  $('connect').disabled = true;
+  $('message').textContent = '正在连接…';
+  try {
+    const selected = await navigator.bluetooth.requestDevice({ filters: [{ services: [service] }] });
+    device = selected;
+    selected.addEventListener('gattserverdisconnected', () => { if (attempt === generation) reset('连接已断开，请重新连接'); }, { once: true });
+    const gatt = await selected.gatt.connect();
+    const characteristic = await (await gatt.getPrimaryService(service)).getCharacteristic(state);
+    await startSnapshotStream(characteristic, () => attempt === generation, render,
+      error => { $('message').textContent = `快照无效：${error.message}`; });
+    if (attempt === generation) $('disconnect').disabled = false;
+  } catch (error) {
+    if (attempt === generation) { device?.gatt.disconnect(); reset(`连接失败：${error.message}`); }
+  }
+};
+</script></html>
