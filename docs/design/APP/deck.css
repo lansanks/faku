@@ -1,0 +1,20 @@
+.deck{margin:0 -18px -10px}
+.window{overflow:hidden;touch-action:pan-y;position:relative;isolation:isolate;padding:6px 9% 12px;user-select:none;-webkit-user-select:none;cursor:grab}
+.window:active,.window:active .photo{cursor:grabbing}
+#track{position:relative;height:clamp(205px,34dvh,315px);perspective:900px}
+.photo{position:absolute;inset:0;overflow:hidden;border-radius:19px;background:#101213;backface-visibility:hidden;text-align:left;width:100%;will-change:transform;transition:none;opacity:0}
+.photo:first-child{opacity:1}
+.photo:before,.photo:after{content:"";position:absolute;inset:0;pointer-events:none}
+.photo:before{z-index:2;border-radius:inherit;border:1px solid #ffffff69;box-shadow:inset 0 1px 0 #ffffff65,inset 0 -2px 5px #ffffff1a;background:linear-gradient(125deg,#ffffff16,transparent 29%,transparent 70%,#ffffff09)}
+.photo:after{inset:-20% -40%;background:linear-gradient(112deg,transparent 35%,#d4f5ff3d 48%,#fff5 50%,transparent 58%);transform:translateX(var(--light-x,0%));opacity:var(--sheen,0);z-index:3}
+.photo img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.photo:first-child img{object-position:center 22%}
+.glass{position:absolute;inset:auto 0 0;display:flex;align-items:center;justify-content:space-between;border-top:1px solid #ffffff35;padding:12px 17px;background:linear-gradient(105deg,#292829aa,#09090bd9);backdrop-filter:blur(14px) saturate(.8);pointer-events:none}
+.glass strong{display:block;font-size:24px;margin-top:4px;letter-spacing:.03em}
+.glass small{color:#dfdfdf}.glass .go{height:39px;width:39px}
+.pager{display:flex;align-items:center;justify-content:center;gap:5px;margin:-10px 0 0;color:#bcbcc1}
+.pager button{width:46px;height:44px;display:grid;place-items:center}
+.pager output{font:500 13px monospace;letter-spacing:.1em}
+@media(max-height:815px){#track{height:29dvh}.glass{padding:9px 15px}.glass strong{font-size:22px}.headline{margin-bottom:6px}.deck{margin-bottom:-13px}}
+@media(max-height:755px){#track{height:26dvh;min-height:172px}.photo:first-child img{object-position:center 21%}}
+@media(max-width:365px){.deck{margin-inline:-13px}}
