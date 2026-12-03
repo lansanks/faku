@@ -10,6 +10,8 @@ import android.os.*;
 import android.webkit.*;
 import android.widget.ArrayAdapter;
 import java.util.*;
+import java.io.IOException;
+import android.net.Uri;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
@@ -36,14 +38,27 @@ public final class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(0xff000000);
         web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, String url) { return true; }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+                Uri u=req.getUrl(); String path=u.getPath();
+                if ("https".equals(u.getScheme()) && "pinx.invalid".equals(u.getHost()) &&
+                        path!=null && path.matches("/(?:brand/)?[a-zA-Z0-9_-]+\\.(?:html|css|js|png|svg)")) {
+                    String type=path.endsWith(".js")?"text/javascript":path.endsWith(".css")?"text/css":
+                            path.endsWith(".svg")?"image/svg+xml":path.endsWith(".png")?"image/png":"text/html";
+                    try { return new WebResourceResponse(type, "UTF-8", getAssets().open(path.substring(1))); }
+                    catch(IOException ignored) {}
+                }
+                return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",Collections.emptyMap(),null);
+            }
             @Override public void onPageFinished(WebView v, String url) { render(); }
         });
         web.addJavascriptInterface(new Bridge(), "Deck");
         setContentView(web);
-        web.loadUrl("file:///android_asset/index.html");
+        web.loadUrl("https://pinx.invalid/index.html");
     }
 
     public final class Bridge {
@@ -54,9 +69,9 @@ public final class MainActivity extends Activity {
         }); }
         @JavascriptInterface public void turn(int delta, int from, int to) { ui.post(() -> {
             if (dead || event == null || (delta != 1 && delta != -1) ||
-                    from < 0 || from > 2 || to != (from + delta + 3) % 3) return;
+                    from < 0 || from >= 7 || to != (from + delta + 7) % 7) return;
             if (queue.size() >= 64) { reset("切换过快，发送队列已满。请重新连接"); return; }
-            queue.add(new byte[]{1,(byte)(delta == 1 ? 1 : 2),(byte)from,(byte)to,(byte)++sequence});
+            queue.add(new byte[]{2,(byte)(delta == 1 ? 1 : 2),(byte)from,(byte)to,(byte)++sequence});
             if (!writing) send();
         }); }
     }
@@ -158,7 +173,7 @@ public final class MainActivity extends Activity {
         }); }
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int result) { ui.post(()->{
             if(g!=gatt || !writing || !EVENT.equals(c.getUuid())) return;
-            if(result!=0) { reset("板端未确认写入（"+result+"）"); return; }
+            if(result!=0) { reset("板端未确认写入（"+result+"），请确认已更新 PINX 板端脚本"); return; }
             clearTimer(); int card=queue.remove()[3]+1; writing=false;
             state("已连接 FitDeck","板端已收到 · 第 "+card+" 张","断开");
             if(!queue.isEmpty()) send();
@@ -180,6 +195,11 @@ public final class MainActivity extends Activity {
             try { old.close(); } catch(RuntimeException ignored) {}
         }
         state("未连接板子",msg,"连接板子");
+    }
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("window.pinxBack ? window.pinxBack() : false", value -> {
+            if (!dead && !"true".equals(value)) super.onBackPressed();
+        });
     }
     @Override public void onDestroy() {
         dead=true; reset(""); ui.removeCallbacksAndMessages(null);

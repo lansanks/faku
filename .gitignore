@@ -20,3 +20,4 @@ Thumbs.db
 
 # fitness-deck 生成的发布包
 /fitness-deck/dist/
+/rdk-x5-m0701a/log/*.log

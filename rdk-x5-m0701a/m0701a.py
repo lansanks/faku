@@ -131,7 +131,7 @@ def serial_port(path):
         os.close(fd)
 
 
-def matching_reply(buffer, request, motor_id, codes):
+def matching_reply(buffer, request, motor_id, codes, on_drive=None):
     while len(buffer) >= FRAME_SIZE:
         candidate = bytes(buffer[:FRAME_SIZE])
         if candidate == request:
@@ -139,12 +139,16 @@ def matching_reply(buffer, request, motor_id, codes):
             del buffer[:FRAME_SIZE]
         elif candidate[0] == motor_id and candidate[1] in codes and crc8(candidate[:-1]) == candidate[-1]:
             return candidate
+        elif (on_drive is not None and candidate[0] == motor_id and candidate[1] == DRIVE
+              and crc8(candidate[:-1]) == candidate[-1]):
+            del buffer[:FRAME_SIZE]
+            on_drive(candidate)
         else:
             del buffer[0]
     return None
 
 
-def exchange(fd, request, motor_id, codes, timeout=0.18):
+def exchange(fd, request, motor_id, codes, timeout=0.18, *, record=None, on_drive=None):
     deadline = time.monotonic() + timeout
     termios.tcflush(fd, termios.TCIFLUSH)
     pending = memoryview(request)
@@ -153,9 +157,12 @@ def exchange(fd, request, motor_id, codes, timeout=0.18):
         if remaining <= 0 or not select.select([], [fd], [], remaining)[1]:
             raise ReplyTimeout(f"串口写入超时：{hexstr(request)}")
         try:
-            pending = pending[os.write(fd, pending):]
+            count = os.write(fd, pending)
         except BlockingIOError:
             continue
+        if record:
+            record("TX", hexstr(pending[:count]))
+        pending = pending[count:]
     incoming = bytearray()
     trace = bytearray()
     while (remaining := deadline - time.monotonic()) > 0 and select.select([fd], [], [], remaining)[0]:
@@ -165,13 +172,20 @@ def exchange(fd, request, motor_id, codes, timeout=0.18):
             continue
         if not chunk:
             raise MotorError("串口已断开。")
+        if record:
+            record("RX", hexstr(chunk))
         incoming.extend(chunk)
         trace.extend(chunk)
         del trace[:-48]
-        reply = matching_reply(incoming, request, motor_id, codes)
+        reply = matching_reply(incoming, request, motor_id, codes, on_drive)
         if reply is not None:
+            if record:
+                record("匹配回包", hexstr(reply))
             return reply
-    raise ReplyTimeout(f"无有效回包；发送 {hexstr(request)}，接收 {hexstr(trace) or '无数据'}")
+    message = f"无有效回包；发送 {hexstr(request)}，接收 {hexstr(trace) or '无数据'}"
+    if record:
+        record("超时", message)
+    raise ReplyTimeout(message)
 
 
 def status(fd, motor_id):

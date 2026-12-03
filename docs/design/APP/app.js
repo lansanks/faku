@@ -30,6 +30,7 @@ function screen(body,foot='',title='',back=''){
  unmountDeck();clearInterval(timer)
  document.title='PINX · '+(title||(page==='me'?'我的':'运动'))
  app.dataset.page=page;app.innerHTML=`<header>${title?`<button aria-label="返回" onclick="${back}">${icon('back')}</button><strong>${title}</strong>${symbol}`:logo+device()}</header><main>${body}</main>${foot?'<footer>'+foot+'</footer>':`<nav>${[['home','sport','运动'],['me','me','我的']].map(([id,i,label])=>`<button class="${page===id?'active':''}" onclick="home('${id}')">${icon(i,24)}${label}</button>`).join('')}</nav>`}`
+ if(window.pinxSync)window.pinxSync()
 }
 function modal(title,body,ok,action,cancel='取消'){
  closeModal()
@@ -46,6 +47,6 @@ function prep(){
  updateBase()
 }
 function adjust(n){$('input').value=Math.max(0,Number($('input').value)+n).toFixed(1);updateBase()}
-function updateBase(){let v=$('input').valueAsNumber,valid=Number.isFinite(v)&&v>0;if(valid)base=v;$('#start').disabled=!valid;$('#sum').textContent=!valid?'请输入大于 0 的基础配重':paired?'已标定 1∶1 · 起始负荷 '+(v+extra).toFixed(1)+' kg':'开始前请确认蓝牙连接'}
+function updateBase(){let v=$('input').valueAsNumber,valid=Number.isFinite(v)&&v>0;if(valid)base=v;$('#start').disabled=!valid;$('#sum').textContent=!valid?'请输入大于 0 的基础配重':window.Deck?'模拟起始负荷 '+(v+extra).toFixed(1)+' kg':paired?'已标定 1∶1 · 起始负荷 '+(v+extra).toFixed(1)+' kg':'开始前请确认蓝牙连接'}
 
 

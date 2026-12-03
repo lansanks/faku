@@ -1,15 +1,15 @@
 # 训练卡 · FitDeck
 
-安卓 APK 在 `dist/FitDeck.apk`。三张照片已经打包，无需手机联网。网线只用于电脑通过 SSH 看板端终端；翻页事件通过 BLE 直接发送。
+新版安卓安装包是 `dist/PINX-1.2.apk`（包名不变，可覆盖原独立构建版）。直接打包 `../docs/design/APP`，离线即可使用七张训练卡、模拟训练、报告和个人资料。`dist/FitDeck.apk` 是保留的旧版 1.1。网线只用于电脑通过 SSH 看板端终端；手机翻页事件通过 BLE 发送。
 
 ## 板端启动
 
 目标板是本项目的 RDK X5，目录记录为 RDK OS 3.5.0（Ubuntu 22.04.5）。有线 SSH 为 `sunrise@192.168.127.10`，电脑 `enp2s0` 的直连地址为 `192.168.127.20/24`。板端需要 BlueZ 及可用的 BLE 外设广播，启动程序会检查；不要把网线连通当成蓝牙已就绪。
 
-电脑上：
+若要看新版翻页日志，先在板端旧程序的终端按 Ctrl+C，再从电脑复制新版脚本；新版脚本兼容旧 App。
 
 ```bash
-cd /home/linkchen/桌面/极客营/fitness-deck
+cd /home/linkchen/桌面/faku/fitness-deck
 scp board/fitness_board.py sunrise@192.168.127.10:~/
 ssh sunrise@192.168.127.10
 ```
@@ -29,11 +29,11 @@ sudo bluetoothctl power on
 ## 手机使用
 
 1. 将 APK 复制到安卓手机，用文件管理器安装；如果系统提示，需要允许此次安装来源。支持 Android 6.0+，要求 BLE。
-2. 手机打开蓝牙。启动「训练卡」→「连接板子」→ 授予附近设备权限 → 选择列表中的 FitDeck。Android 6–11 的扫描使用位置权限；若搜不到，请同时开启系统定位。无需在系统设置里预先配对。
-3. 等到「已连接 FitDeck」，在照片上左滑或右滑。左滑下一张，右滑上一张，首尾循环。下方箭头等效。SSH 当前终端每次切换打印一行，例如：
+2. 手机打开蓝牙。启动「PINX」→「连接设备」→ 授予附近设备权限 → 选择列表中的 FitDeck。Android 6–11 的扫描使用位置权限；若搜不到，请同时开启系统定位。无需在系统设置里预先配对。界面使用现代 Android System WebView，旧手机请先更新 WebView。
+3. 等到「RDK X5 · 已连接」，在照片上左滑或右滑。左滑下一张，右滑上一张，首尾循环。下方箭头等效。SSH 当前终端每次切换打印一行，例如：
 
 ```text
-[2026-12-03T11:35:07.012+08:00] dev_XX_XX_XX_XX_XX_XX  #001 左滑  01 杠铃硬拉 → 02 战绳训练
+[2026-12-03T11:35:07.012+08:00] dev_XX_XX_XX_XX_XX_XX  #001 左滑  01 高位下拉 → 02 坐姿划船
 ```
 
 仅连接后发生的切换会发送，首屏展示和未达到阈值的拖动不发送。手机显示「板端已收到」表示 GATT 写入已被板端确认；超时或断开后手动重连，不重放旧动作。序号每次连接重新计数，满 256 回绕。本程序供近距离演示：不要求配对，不鉴别身份；不要把这个演示服务直接连接到电机或训练器控制。
@@ -52,12 +52,12 @@ Android Studio 打开 `android/`（AGP 8.5.2、Gradle 8.7、JDK 17、SDK 34）�
 ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" \
 BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0" bash tools/build-apk.sh
 python3 -m unittest discover -s board -v
-python3 tools/check-ui.py  # 可选，需 Playwright + Chromium
+python3 tools/check-pinx.py  # 验证新版 APK 内页面，需 Playwright + Chromium
 ```
 
 独立构建会生成本地测试签名 `.local-signing/debug.jks`，请勿公开或用于生产发布。独立构建和 Android Studio 的默认调试签名不同，更换构建方式时可能需要卸载旧版。
 
-## 照片来源
+## 旧版 1.1 照片来源
 
 三张 Pexels 摄影作品（[许可说明](https://www.pexels.com/license/)），按原图内容命名：
 

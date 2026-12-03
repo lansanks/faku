@@ -7,19 +7,21 @@ import sys
 SERVICE = "af619001-fb80-42d2-b745-0ee457aa0410"
 EVENT = "af619002-fb80-42d2-b745-0ee457aa0410"
 CARDS = ("杠铃硬拉", "战绳训练", "杠铃上举")
+PINX_CARDS = ("高位下拉", "坐姿划船", "绳索面拉", "龙门架夹胸", "绳索下压", "拉索弯举", "单臂侧平举")
 
 
 def describe(packet):
     if len(packet) != 5:
         raise ValueError("数据包长度错误")
     version, direction, before, after, seq = packet
-    if version != 1 or direction not in (1, 2) or max(before, after) >= len(CARDS):
+    cards = {1: CARDS, 2: PINX_CARDS}.get(version)
+    if not cards or direction not in (1, 2) or max(before, after) >= len(cards):
         raise ValueError("未知版本、方向或卡号")
     step = 1 if direction == 1 else -1
-    if (before + step) % len(CARDS) != after:
+    if (before + step) % len(cards) != after:
         raise ValueError("卡号与方向不符")
     return (f"#{seq:03d} {'左滑' if direction == 1 else '右滑'}  "
-            f"{before + 1:02d} {CARDS[before]} → {after + 1:02d} {CARDS[after]}")
+            f"{before + 1:02d} {cards[before]} → {after + 1:02d} {cards[after]}")
 
 
 def log(message):

@@ -57,10 +57,11 @@ function label() {
 }
 function commit(delta, speed = 0) {
   drag = null;
-
+  const from = wrap(target);
   target += delta;
   label(); settle(speed);
   deckIndex = wrap(target);
+  if (window.Deck) Deck.turn(delta, from, deckIndex);
 }
 function cancel() { if (drag) { drag = null; settle(); } }
 
