@@ -53,7 +53,7 @@ function settle(speed = 0) {
 function label() {
   const index = wrap(target);
   cards.forEach((c,i)=>{c.tabIndex=i===index?0:-1;c.setAttribute('aria-hidden',String(i!==index))});
-  document.querySelector('#count').textContent = `0${index + 1} / 0${total}`;
+  document.querySelector('#count').innerHTML = `<b>${pad(index+1)}</b><span class="steps" aria-hidden="true">${cards.map((_,k)=>`<i class="${k===index?'current':''}"></i>`).join('')}</span><span class="total">${pad(total)}</span>`;
 }
 function commit(delta, speed = 0) {
   drag = null;

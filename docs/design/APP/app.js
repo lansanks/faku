@@ -1,7 +1,9 @@
-const $=s=>document.querySelector(s),app=$('#app'),orange='#ff5021'
+const $=s=>document.querySelector(s),app=$('#app'),orange='#FD5800'
 const paths={bt:'M6 7l12 10-6 5V2l6 5L6 17',back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',sport:'M3 9v6m3-9v12m12-12v12m3-9v6M6 12h12M1 12h2m18 0h2',me:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a8 6 0 0 1 16 0v2',close:'M5 5l14 14M5 19L19 5'}
 const icon=(name,n=22)=>`<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="${paths[name]}"/></svg>`
-const logo='<svg viewBox="0 0 119 28" class="logo" aria-label="CLIP"><rect x="1.5" y="1.5" width="25" height="25" rx="7" stroke="white" stroke-width="2.4" fill="none"/><circle cx="19.5" cy="19.5" r="2.5" fill="currentColor"/><g fill="currentColor" transform="translate(36 6) skewX(-22)"><path d="M22 0H6Q0 0 0 6V10Q0 16 6 16H22L19 12H7Q5 12 5 10V6Q5 4 7 4H19Z M26 0H31V12H46L44 16H26Z M50 0H55V16H50Z M60 0H76Q82 0 82 6Q82 12 76 12H65V16H60V8H75Q77 8 77 6Q77 4 75 4H60Z"/></g></svg>'
+const logo='<img class="logo" src="brand/PINX-primary-white-ink.svg" alt="PINX">'
+const symbol='<img class="pinx-symbol" src="brand/PINX-symbol.svg" alt="">'
+const deviceName='PINX 01'
 let page='home',paired=localStorage.clipPairV1==='1',base=20,selected,origin='home',group=0,rep=0,metric=0,timer,started,sets,rest=false,mode='预加载助力',extra=5
 const now=new Date(),day=86400000,monday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-(now.getDay()+6)%7).getTime()
 const pad=n=>String(n).padStart(2,'0'),date=t=>{let d=new Date(t);return (d.getMonth()+1)+'月'+d.getDate()+'日'},clock=t=>pad(Math.floor(t/60))+':'+pad(t%60)
@@ -23,10 +25,11 @@ if(!records){
 const done=r=>r.sets.flat().filter(a=>!a.failed),ind=r=>done(r).filter(a=>!a.aid).length
 const metrics=items=>'<div class="metrics">'+items.map(([l,v,u])=>`<div><small>${l}</small><b class="num">${v}</b><span class="unit">${u}</span></div>`).join('')+'</div>'
 const section=(s,right='')=>`<div class="row section"><h2>${s}</h2>${right}</div>`
-const device=()=>`<button class="pair" onclick="pair()"><span class="orange">${icon('bt',18)}</span>${paired?'已匹配 · 模拟':'匹配设备'}</button>`
+const device=()=>`<button class="pair" onclick="pair()"><span class="orange">${icon('bt',18)}</span>${paired?deviceName+' · 模拟':'匹配设备'}</button>`
 function screen(body,foot='',title='',back=''){
  unmountDeck();clearInterval(timer)
- app.dataset.page=page;app.innerHTML=`<header>${title?`<button aria-label="返回" onclick="${back}">${icon('back')}</button><strong>${title}</strong><span style="width:22px"></span>`:logo+device()}</header><main>${body}</main>${foot?'<footer>'+foot+'</footer>':`<nav>${[['home','sport','运动'],['me','me','我的']].map(([id,i,label])=>`<button class="${page===id?'active':''}" onclick="home('${id}')">${icon(i,24)}${label}</button>`).join('')}</nav>`}`
+ document.title='PINX · '+(title||(page==='me'?'我的':'运动'))
+ app.dataset.page=page;app.innerHTML=`<header>${title?`<button aria-label="返回" onclick="${back}">${icon('back')}</button><strong>${title}</strong>${symbol}`:logo+device()}</header><main>${body}</main>${foot?'<footer>'+foot+'</footer>':`<nav>${[['home','sport','运动'],['me','me','我的']].map(([id,i,label])=>`<button class="${page===id?'active':''}" onclick="home('${id}')">${icon(i,24)}${label}</button>`).join('')}</nav>`}`
 }
 function modal(title,body,ok,action,cancel='取消'){
  closeModal()

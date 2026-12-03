@@ -12,7 +12,7 @@ function graph(data,progress=1){
  }
  data.forEach((a,i)=>{
  let end=i===n-1?progress:1
- if(a.aid&&end>.32)svg+=`<rect x="${35+w*(i+.32)}" y="24" width="${w*(end-.32)}" height="130" fill="#ff502125"/><path d="M${35+w*(i+.32)} 24v130" stroke="#ff5021" stroke-dasharray="3 4"/>`
+ if(a.aid&&end>.32)svg+=`<rect x="${35+w*(i+.32)}" y="24" width="${w*(end-.32)}" height="130" fill="#FD580025"/><path d="M${35+w*(i+.32)} 24v130" stroke="#FD5800" stroke-dasharray="3 4"/>`
  const depth=t=>{if(t<=0||t>=1)return 0;let u=Math.pow(t,1+(a.depth%5)*.035);let f=a.aid&&u<.5?u+.038*Math.sin(4*Math.PI*u)*Math.sin(2*Math.PI*u):u;return a.depth*Math.sin(Math.PI*f)**2}
  for(let j=0;j<=Math.floor(100*end);j++){
  let t=j/100,v=[depth(t),(depth(t+.01)-depth(t-.01))/6,(depth(t+.01)+depth(t-.01)-2*depth(t))/.09][metric]
@@ -20,7 +20,7 @@ function graph(data,progress=1){
  }
  })
  for(let j=0;j<=4;j++)svg+=`<text x="${35+298*j/4}" y="174" text-anchor="middle" class="axis">${+(3*n*j/4).toFixed(2)}s</text>`
- return `<svg class="plot" viewBox="0 0 350 182" aria-label="${labels[metric]}随时间变化"><text x="3" y="13" class="axis">${labels[metric]}</text>${svg}<path d="${line}" fill="none" stroke="#ff5a2b" stroke-width="2.5" stroke-linejoin="round"/></svg>`
+ return `<svg class="plot" viewBox="0 0 350 182" aria-label="${labels[metric]}随时间变化"><text x="3" y="13" class="axis">${labels[metric]}</text>${svg}<path d="${line}" fill="none" stroke="#FD5800" stroke-width="2.5" stroke-linejoin="round"/></svg>`
 }
 function tabs(){return '<div class="tabs">'+(page==='report'?['行程','速度','加速度','负荷']:['行程','速度','加速度']).map((x,i)=>`<button class="${metric===i?'sel':''}" onclick="changeMetric(${i})">${x}</button>`).join('')+'</div>'}
 function changeMetric(i){metric=i;$('#types').innerHTML=tabs();if(page==='live')paint();else drawSet()}

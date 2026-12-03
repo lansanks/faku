@@ -36,7 +36,7 @@ function drawSet(){
  return path
  }
  strip.style.width=zoom*100+'%'
- strip.innerHTML=`<svg width="100%" height="148" viewBox="0 0 ${100*n} 148" preserveAspectRatio="none">${s.map((a,i)=>a.aid?`<rect x="${i*100+32}" y="6" width="68" height="132" fill="#ff50212b"/>`:'').join('')}${[12,74,137].map(y=>`<path d="M0 ${y}h${n*100}" stroke="#ffffff22"/>`).join('')}<path d="${trace(true)}" stroke="#c1c2ca" vector-effect="non-scaling-stroke" stroke-width="1.65" fill="none"/><path d="${trace(false)}" vector-effect="non-scaling-stroke" stroke="${orange}" stroke-width="1.7" fill="none"/></svg><div class="row ticks"></div><i id="marker"></i>`
+ strip.innerHTML=`<svg width="100%" height="148" viewBox="0 0 ${100*n} 148" preserveAspectRatio="none">${s.map((a,i)=>a.aid?`<rect x="${i*100+32}" y="6" width="68" height="132" fill="#FD58002b"/>`:'').join('')}${[12,74,137].map(y=>`<path d="M0 ${y}h${n*100}" stroke="#ffffff22"/>`).join('')}<path d="${trace(true)}" stroke="#c1c2ca" vector-effect="non-scaling-stroke" stroke-width="1.65" fill="none"/><path d="${trace(false)}" vector-effect="non-scaling-stroke" stroke="${orange}" stroke-width="1.7" fill="none"/></svg><div class="row ticks"></div><i id="marker"></i>`
  readRep(focusRep)
  bindPlot(w,strip,n)
 }
