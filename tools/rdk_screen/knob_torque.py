@@ -12,7 +12,7 @@ import threading
 import time
 
 from bridge_state import Decoder, State, TOGGLE, selector_probe
-from period_assist import PeriodAssist
+from period_assist import ProfileAssist, TURN
 
 HERE = Path(__file__).resolve().parent
 PROBE = selector_probe()
@@ -21,6 +21,7 @@ WAIT_SCREEN = 5.
 LEASE = .25
 SESSION = 60.
 ENCODER_TIMEOUT = .50
+REPORT_INTERVAL = .25
 
 
 def torque(step):
@@ -37,7 +38,7 @@ class Knob:
         self.step = self.mode = 0
         self.index = self.last = self.started = self.last_toggle = None
         self.reason = None
-        self.assist = PeriodAssist()
+        self.assist = ProfileAssist()
         self.encoder_seen = None
 
     def stop(self, reason):
@@ -92,10 +93,13 @@ class Knob:
             if abs(distance) > 3:
                 self.stop("旋转跨档过多，无法可靠判向")
                 return
-            self.step = max(0, min(50, self.step + distance))
-            if self.step == 0 and distance:
-                self.assist = PeriodAssist()
-                self.encoder_seen = None
+            step = max(0, min(50, self.step + distance))
+            if self.mode and step != self.step:
+                # 不拿旧负荷下的速度比较；调档时也清空未完成的校准周期。
+                self.assist = ProfileAssist()
+                if not step:
+                    self.encoder_seen = None
+            self.step = step
             self.index, self.last = index, now
 
     def click(self):
@@ -105,7 +109,7 @@ class Knob:
                 return
             if self.last_toggle is None or now-self.last_toggle >= .35:
                 self.mode = 1-self.mode
-                self.assist = PeriodAssist()
+                self.assist = ProfileAssist()
                 self.encoder_seen = None
                 self.last_toggle = now
 
@@ -131,7 +135,8 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
         finally:
             state.stop("电机控制线程已退出")
     previous = None
-    last_report = None
+    last_event = None
+    report_at = 0.
     opened = probe_at = state.clock()
     awaiting = False
     try:
@@ -156,17 +161,25 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
                 break
             with state.lock:
                 relief, report = state.assist.fraction, state.assist.latest
-            if report is not last_report:
-                last_report = report
-                if report:
-                    print("周期 %.2f s（滤波 %.2f s），慢侧分数 %.2f，减阻 %.1f%%，基线 %d 次" %
-                          (*report[:3], report[3]*100, report[4]), flush=True)
-            current = (state.step, state.mode, relief)
-            if state.last is not None and current != previous:
-                display.update(state.mode, state.step, round(state.step*(1-relief)))
-                screen.write(display.display(tiles))
-                print(f"{'周期助力' if state.mode else '恒定阻力'}：设定 {state.step/10:.1f}，"
+                event = state.assist.event if state.mode and state.step and motor_port is not None else None
+            if event != last_event:
+                last_event = event
+                if event:
+                    print(event, flush=True)
+            if report and now >= report_at:
+                report_at = now + REPORT_INTERVAL
+                direction = "阻力段" if report.direction < 0 else "回程"
+                print(f"{direction}：参考角 {report.theta*360/TURN:.1f}°，"
+                      f"速度 {report.measured_rpm}/{report.reference_rpm:.1f} rpm，"
+                      f"慢 {max(0., report.slowdown):.1%}，减阻 {relief:.1%}，"
                       f"目标 {torque(state.step)*(1-relief):.3f} N·m", flush=True)
+            current = (state.step, state.mode, round(state.step*(1-relief)))
+            if state.last is not None and current != previous:
+                display.update(state.mode, state.step, current[2])
+                screen.write(display.display(tiles))
+                if previous is None or current[:2] != previous[:2]:
+                    print(f"{'速度曲线助力' if state.mode else '恒定阻力'}：设定 {state.step/10:.1f}，"
+                          f"目标 {torque(state.step)*(1-relief):.3f} N·m", flush=True)
                 previous = current
             if state.started is not None and motor_port is not None and worker is None:
                 worker = threading.Thread(target=drive)

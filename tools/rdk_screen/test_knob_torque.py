@@ -73,7 +73,7 @@ class Mapping(unittest.TestCase):
         s.sample(0)
         s.sample(3)
         s.click()
-        motion = iter(trajectory([1.]*8+[2.]*3+[1.]*3))
+        motion = iter(trajectory([1.]*12+[1., 5., 1., 1., 1.]))
         raw_values = []
         mode = driver.m.frame(1, driver.CURRENT, bytes(7))
 
@@ -81,12 +81,12 @@ class Mapping(unittest.TestCase):
             nonlocal now
             raw_values.append((s.assist.fraction, raw))
             try:
-                now, angle = next(motion)
+                now, angle, rpm = next(motion)
             except StopIteration:
                 s.stop("模拟轨迹结束")
                 return mode
             s.sample(3)
-            return driver.m.frame(1, driver.m.DRIVE, bytes(4)+angle.to_bytes(2, "big")+bytes(1))
+            return driver.m.frame(1, driver.m.DRIVE, bytes(2)+struct.pack(">hH", rpm, angle)+bytes(1))
 
         with patch.object(driver, "time", SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)), \
              patch.object(driver, "drive", side_effect=drive), \
@@ -94,7 +94,10 @@ class Mapping(unittest.TestCase):
              patch.object(driver, "running_state", return_value=mode), \
              patch.object(driver, "send_zero", return_value=mode) as zero:
             driver.run(None, s.stopped, live_target=s.motor_target, on_encoder=s.encoder)
-        self.assertIn((.5, driver.raw_target(.012)), raw_values)
+        reduced = [raw for relief, raw in raw_values if relief > .25]
+        self.assertTrue(reduced)
+        self.assertGreaterEqual(min(reduced), driver.raw_target(.012))
+        self.assertLess(min(reduced), driver.raw_target(.018))
         self.assertEqual(raw_values[-1], (0., driver.raw_target(.024)))
         self.assertEqual(zero.call_count, 2)
 
@@ -121,6 +124,25 @@ class Mapping(unittest.TestCase):
             state.sample(1)
         self.assertIn("电机编码器", state.reason)
         self.assertEqual(state.target(), 0.)
+
+    def test_changed_nonzero_setting_restarts_calibration(self):
+        state = k.Knob(lambda: 0.)
+        state.sample(0)
+        state.sample(3)
+        state.click()
+        state.motor_target()
+        old = state.assist
+        for now, angle, rpm in trajectory([1.]*12+[1., 4.]):
+            old.feed(now, angle, rpm)
+            if old.fraction:
+                break
+        self.assertIsNotNone(old.profile)
+        self.assertGreater(old.fraction, 0.)
+        state.sample(4)
+        self.assertIsNot(state.assist, old)
+        self.assertIsNone(state.assist.profile)
+        self.assertEqual(state.assist.cycles, [])
+        self.assertEqual(state.target(), .032)
 
     def test_screen_to_rs485_then_screen_loss(self):
         state, fake = k.Knob(), Motor()
