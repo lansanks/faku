@@ -4,6 +4,8 @@
 set -eu
 UNIT=innox-link-encoder-live
 DIR=$(cd "$(dirname "$0")" && pwd)
+MAP="$DIR/tile_map.json"
+[ -f "$MAP" ] || MAP="$DIR/innox-240-design-compact/tile_map.json"
 
 status() {
     systemctl is-active "$UNIT" 2>/dev/null || true
@@ -21,7 +23,7 @@ start|start-noble)
     sudo -n systemd-run --unit="$UNIT" --uid=sunrise --property=RuntimeMaxSec=90min \
         --working-directory="$DIR" /usr/bin/python3 -B "$DIR/uart_ble_bridge.py" \
         $EXTRA --write-display --selector-input \
-        --tile-map "$DIR/innox-240-design-compact/tile_map.json"
+        --tile-map "$MAP"
     sleep 4
     sudo -n journalctl -u "$UNIT" -o cat -n 4 --no-pager
     ;;
