@@ -202,6 +202,7 @@ class ProfileAssist:
         self.event = "速度标定：等待第一个可确认换向；前 5 个完整收放不减阻"
 
     def feed(self, now, raw, rpm):
+        """返回本帧未重算减阻的原因，仅供日志。"""
         stroke = self.tracker.feed(now, raw, rpm)
         self.latest = None
         if self.tracker.valid_at != now:
@@ -210,28 +211,34 @@ class ProfileAssist:
             if 0 < len(self.cycles) < WARMUP:
                 self.event = (f"速度标定 {len(self.cycles)}/{WARMUP}："
                               "角度轨迹中断，保留完整样本，等待新换向")
-            return
+            return "角度轨迹断段"
         if stroke is not None and len(self.cycles) < WARMUP:
             self.record(stroke)
         t, p = self.tracker, self.profile
-        if p is None or t.anchor is None or rpm * t.direction < 0:
-            return
+        if p is None:
+            return "尚未标定"
+        if t.anchor is None:
+            return "等待确认半程起点"
+        if rpm * t.direction < 0:
+            return "方向变化，等待确认换向"
         # 以本半程已经确认的起点对齐平移，用标定行程估算进度。
         # 到达另一端以前不知道当次实际行程，绝不向曲线外推。
         span = p.upper - p.lower
         theta = (p.lower if t.direction > 0 else p.upper) + t.pos - t.anchor.theta
         u = (theta - p.lower) / span
         if not EDGE < u < 1. - EDGE:
-            return
+            return "端点区或超出标定行程"
         reference = p.speed_at(t.direction, u)
         if reference < MIN_REFERENCE_RPM:
-            return
+            return "参考速度过低"
         slowdown = 1. - abs(rpm) / reference
         self.latest = Comparison(t.direction, theta, abs(rpm), reference, slowdown)
         # 台架给定为正向转矩：只有角度下降时电机才在阻碍运动。
         # 端点、反向和无可比数据期间保持已有减阻，不在换向处突然重新加力。
         if t.direction < 0:
             self.fraction = relief_for(slowdown)
+            return None
+        return "回程仅观察"
 
     def record(self, stroke):
         if self.first is None:

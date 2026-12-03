@@ -150,6 +150,63 @@ class Mapping(unittest.TestCase):
         self.assertEqual(state.assist.cycles, [])
         self.assertEqual(state.target(), .032)
 
+    def test_trace_keeps_timing_and_separates_held_relief_from_speed_comparison(self):
+        now = 0.
+        state = k.Knob(lambda: now)
+        state.sample(0)
+        state.sample(3)
+        state.click()
+        state.motor_target()
+        logs = []
+        stop_angle = None
+        # 正常标定后缩短一趟行程，在其后验端点插入 2 帧静止。
+        motion = trajectory([1.]*17, spans=[8000]*14 + [4400] + [8000]*3)
+        for at, angle, rpm in motion:
+            now = at
+            state.sample(3)
+            if 13.95 <= now <= 14.05:
+                if stop_angle is None:
+                    stop_angle = angle
+                state.encoder(at, stop_angle, 0)
+            else:
+                state.encoder(at, angle, rpm)
+            logs.extend(state.trace.drain())
+        saturated = next(i for i, line in enumerate(logs) if "][减阻达上限]" in line)
+        self.assertIn("[+13.950s]", logs[saturated])
+        self.assertIn("实测 +0 rpm", logs[saturated])
+        self.assertIn("慢 100.0%", logs[saturated])
+        self.assertIn("→ 50.0%（本帧计算）", logs[saturated])
+        self.assertIn("[开始减阻]", "\n".join(logs[:saturated]))
+        turn = next(line for line in logs[saturated+1:] if "阻力段 → 回程" in line)
+        self.assertIn("上段行程是标定的 77.", turn)
+        self.assertIn("出现在 +13.950s", turn)
+        held = next(line for line in logs[saturated+1:] if "回程仅观察" in line)
+        self.assertIn("沿用减阻 50.0%", held)
+        self.assertIn("给定目标 0.012 / 设定 0.024 N·m", held)
+        self.assertIn("[请求恢复设定阻力]", "\n".join(logs[saturated+1:]))
+
+    def test_trace_labels_encoder_gap_without_clearing_relief(self):
+        now = 0.
+        state = k.Knob(lambda: now)
+        state.sample(0)
+        state.sample(1)
+        state.click()
+        state.motor_target()
+        state.encoder(now, 123, 0)
+        now = .05
+        state.sample(1)
+        state.encoder(now, 123, 0)
+        state.assist.fraction = .25
+        now = .25
+        state.sample(1)
+        state.encoder(now, 123, 0)
+        lines = state.trace.drain()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("[轨迹断段]", lines[0])
+        self.assertIn("间隔 200.0 ms", lines[0])
+        self.assertIn("保持减阻 25.0%", lines[0])
+        self.assertEqual(state.assist.fraction, .25)
+
     def test_screen_to_rs485_then_screen_loss(self):
         state, fake = k.Knob(), Motor()
         fake.mode = driver.CURRENT

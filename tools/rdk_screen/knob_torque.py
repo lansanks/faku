@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """旋钮屏直连单电机空载台架；默认预演，不打开电机串口。"""
 import argparse
+from collections import deque
 import fcntl
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ import threading
 import time
 
 from bridge_state import Decoder, State, TOGGLE, selector_probe
-from period_assist import ProfileAssist, TURN
+from period_assist import MAX_RELIEF, SLOW_LIMIT, ProfileAssist, TURN
 
 HERE = Path(__file__).resolve().parent
 PROBE = selector_probe()
@@ -29,6 +30,94 @@ def torque(step):
     return step * 8 / 1000
 
 
+def log_line(elapsed, label, message):
+    return f"[+{elapsed:.3f}s][{label}] {message}"
+
+
+def phase(direction):
+    return "阻力段" if direction < 0 else "回程" if direction > 0 else "方向待确认"
+
+
+class AssistTrace:
+    """在反馈帧上捕获事件；由 SSH 前台输出，电机线程不做日志 I/O。"""
+    def __init__(self):
+        self.pending = deque(maxlen=128)
+        self.dropped = 0
+        self.next_sample = 0.
+
+    def add(self, elapsed, label, message):
+        if len(self.pending) == self.pending.maxlen:
+            self.dropped += 1
+        self.pending.append(log_line(elapsed, label, message))
+
+    def drain(self):
+        lines = list(self.pending)
+        self.pending.clear()
+        if self.dropped:
+            lines.insert(0, f"[日志] 前台来不及输出，已丢弃最早的 {self.dropped} 行")
+            self.dropped = 0
+        return lines
+
+    def capture(self, now, started, rpm, base, assist, before, held, calibration_changed):
+        elapsed = now - started
+        t, profile = assist.tracker, assist.profile
+        old_anchor, valid_at, old_relief = before
+        relief = assist.fraction
+        applied = f"给定目标 {base*(1-relief):.3f} / 设定 {base:.3f} N·m"
+        if calibration_changed:
+            self.add(elapsed, "标定", assist.event)
+        if t.valid_at != now:
+            if valid_at is not None:
+                self.add(elapsed, "轨迹断段", f"与上一有效帧间隔 {(now-valid_at)*1000:.1f} ms，"
+                         f"实测 {rpm:+d} rpm，保持减阻 {relief:.1%}，{applied}")
+            return
+        if profile is None:
+            return
+
+        span = profile.upper - profile.lower
+        if t.anchor is not None and t.anchor is not old_anchor:
+            turn = t.anchor
+            travel = (f"，上段行程是标定的 {abs(turn.theta-old_anchor.theta)/span:.1%}"
+                      if old_anchor is not None else "")
+            self.add(elapsed, "确认换向",
+                     f"{phase(-t.direction)} → {phase(t.direction)}，"
+                     f"极值 {turn.theta*360/TURN:.1f}°，出现在 +{turn.at-started:.3f}s"
+                     f"（{turn.rpm:+d} rpm）{travel}，换向前减阻 {old_relief:.1%}")
+
+        label = None
+        if old_relief < MAX_RELIEF <= relief:
+            label = "减阻达上限" if old_relief else "开始减阻并达上限"
+        elif not old_relief and relief:
+            label = "开始减阻"
+        elif old_relief and not relief:
+            label = "请求恢复设定阻力"
+        elif relief < MAX_RELIEF <= old_relief:
+            label = "减阻离开上限"
+        if label is None and (elapsed < self.next_sample or assist.latest is None and not relief):
+            return
+
+        position = f"{phase(t.direction)}，展开角 {t.pos*360/TURN:.1f}°"
+        if t.anchor is not None:
+            position += f"，本段进度 {t.direction*(t.pos-t.anchor.theta)/span:.1%}"
+        comparison = f"实测 {rpm:+d} rpm"
+        if assist.latest is not None:
+            report = assist.latest
+            position += f"，参考角 {report.theta*360/TURN:.1f}°"
+            comparison += f" / 参考 {report.reference_rpm:.1f} rpm"
+            if abs(report.slowdown) < .0005:
+                comparison += "，与参考持平"
+            else:
+                comparison += f"，{'慢' if report.slowdown > 0 else '快'} {abs(report.slowdown):.1%}"
+        if held is not None:
+            decision = f"沿用减阻 {relief:.1%}（{held}，本帧不判定）"
+        elif label:
+            decision = f"减阻 {old_relief:.1%} → {relief:.1%}（本帧计算）"
+        else:
+            decision = f"本帧计算减阻 {relief:.1%}"
+        self.add(elapsed, label or "采样", f"{position} | {comparison} | {decision} | {applied}")
+        self.next_sample = elapsed + REPORT_INTERVAL
+
+
 class Knob:
     """只接受物理编码器查询应答和双击，不接受手机或模拟目标。"""
     def __init__(self, clock=time.monotonic):
@@ -38,6 +127,7 @@ class Knob:
         self.index = self.last = self.started = self.last_toggle = None
         self.reason = None
         self.assist = ProfileAssist()
+        self.trace = AssistTrace()
         self.encoder_seen = None
 
     def stop(self, reason):
@@ -62,9 +152,14 @@ class Knob:
     def encoder(self, now, angle, rpm):
         with self.lock:
             if self.encoder_seen is not None and not self.stopped():
-                self.assist.feed(now, angle, rpm)
-                if self.assist.tracker.valid_at == now:
+                t = self.assist.tracker
+                before = (t.anchor, t.valid_at, self.assist.fraction)
+                old_event = self.assist.event
+                held = self.assist.feed(now, angle, rpm)
+                if t.valid_at == now:
                     self.encoder_seen = now
+                self.trace.capture(now, self.started, rpm, torque(self.step), self.assist, before,
+                                   held, self.assist.event != old_event)
 
     def motor_target(self):
         with self.lock:
@@ -132,8 +227,6 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
         finally:
             state.stop("电机控制线程已退出")
     previous = None
-    last_event = None
-    report_at = 0.
     opened = probe_at = state.clock()
     awaiting = False
     try:
@@ -157,26 +250,21 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
             if state.stopped():
                 break
             with state.lock:
-                relief, report = state.assist.fraction, state.assist.latest
-                event = state.assist.event if state.mode and state.step and motor_port is not None else None
-            if event != last_event:
-                last_event = event
-                if event:
-                    print(event, flush=True)
-            if report and now >= report_at:
-                report_at = now + REPORT_INTERVAL
-                direction = "阻力段" if report.direction < 0 else "回程"
-                print(f"{direction}：参考角 {report.theta*360/TURN:.1f}°，"
-                      f"速度 {report.measured_rpm}/{report.reference_rpm:.1f} rpm，"
-                      f"慢 {max(0., report.slowdown):.1%}，减阻 {relief:.1%}，"
-                      f"目标 {torque(state.step)*(1-relief):.3f} N·m", flush=True)
+                relief = state.assist.fraction
+                trace = state.trace.drain()
+            if trace:
+                print("\n".join(trace), flush=True)
             current = (state.step, state.mode, round(state.step*(1-relief)))
             if state.last is not None and current != previous:
                 display.update(state.mode, state.step, current[2])
                 screen.write(display.display(tiles))
                 if previous is None or current[:2] != previous[:2]:
-                    print(f"{'速度曲线助力' if state.mode else '恒定阻力'}：设定 {state.step/10:.1f}，"
-                          f"目标 {torque(state.step)*(1-relief):.3f} N·m", flush=True)
+                    mode = "速度曲线助力" if state.mode else "恒定阻力"
+                    print(log_line(state.clock()-state.started, "设定",
+                                   f"{mode}：档位 {state.step/10:.1f}，"
+                                   f"设定 {torque(state.step):.3f} N·m"), flush=True)
+                    if state.mode and state.step and motor_port is not None:
+                        print(log_line(state.clock()-state.started, "标定", state.assist.event), flush=True)
                 previous = current
             if state.started is not None and motor_port is not None and worker is None:
                 worker = threading.Thread(target=drive)
@@ -191,6 +279,9 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
             screen.write(display.display(tiles))
         except OSError:
             pass
+        trace = state.trace.drain()  # 电机线程已退出，打印尚未输出的事件
+        if trace:
+            print("\n".join(trace), flush=True)
         print("已结束："+state.reason, flush=True)
     if failures:
         raise RuntimeError(f"电机异常：{failures[0]}；请切断独立电源并检查") from failures[0]
@@ -222,6 +313,9 @@ def main():
             return port.write(data)
     print(("真实空载台架" if args.confirm_bench else "预演（不打开电机）")
           +"：自动归零，旋转调力；双击切模式，不是停止键。Ctrl+C 结束。", flush=True)
+    if args.confirm_bench:
+        print(f"助力日志：相对归零时刻；慢超过 {SLOW_LIMIT:.0%} 才减阻，最高 {MAX_RELIEF:.0%}；"
+              "目标是给定值，不是实测力矩。", flush=True)
     with serial.Serial(args.screen_port, 57600, timeout=.01, write_timeout=.1, exclusive=True) as port:
         fcntl.ioctl(port.fileno(), termios.TIOCEXCL)
         port.reset_input_buffer()
