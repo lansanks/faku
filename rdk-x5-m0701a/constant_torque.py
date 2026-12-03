@@ -85,7 +85,7 @@ def send_zero(fd, record=None):
     raise m.MotorError(f"零指令未获有效应答，请立即切断电机独立电源！{last}")
 
 
-def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None):
+def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None, on_encoder=None):
     target = raw_target(torque_nm)
     step = max(1, min(target, raw_target(DEFAULT_NM)) // 20)
     initial = read_state(fd, record)
@@ -129,6 +129,14 @@ def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None):
             value = min(target, value + step)
             reply = drive(fd, value, record=record)
             guard(reply, record)
+            if on_encoder is not None:
+                # 规格书 V1.3.2 第 8–9 页：0x64 的 DATA[6:8] 为角度；
+                # 模式反馈相同位置含温度，绝不能按 16 位角度解析。
+                if reply[1] == m.DRIVE:
+                    angle = int.from_bytes(reply[6:8], "big")
+                    if angle > 32767:
+                        raise m.MotorError("驱动反馈角度越界")
+                    on_encoder(time.monotonic(), angle, m.signed(reply[4:6]))
             time.sleep(m.PERIOD)
     except (*m.SERIAL_ERRORS, m.MotorError) as exc:
         if record:

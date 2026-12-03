@@ -3,6 +3,7 @@ import struct
 import sys
 import time
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "rdk-x5-m0701a"))
 import constant_torque as driver
 from test_constant_torque import Motor
 from test_m0701a import emulator
+from test_period_assist import trajectory
 
 
 class Mapping(unittest.TestCase):
@@ -65,6 +67,61 @@ class Mapping(unittest.TestCase):
             state.sample(0)
         self.assertTrue(state.stopped())
 
+    def test_motor_angle_feedback_controls_next_drive_command(self):
+        now = 0.
+        s = k.Knob(lambda: now)
+        s.sample(0)
+        s.sample(3)
+        s.click()
+        motion = iter(trajectory([1.]*8+[2.]*3+[1.]*3))
+        raw_values = []
+        mode = driver.m.frame(1, driver.CURRENT, bytes(7))
+
+        def drive(fd, raw, record=None):
+            nonlocal now
+            raw_values.append((s.assist.fraction, raw))
+            try:
+                now, angle = next(motion)
+            except StopIteration:
+                s.stop("模拟轨迹结束")
+                return mode
+            s.sample(3)
+            return driver.m.frame(1, driver.m.DRIVE, bytes(4)+angle.to_bytes(2, "big")+bytes(1))
+
+        with patch.object(driver, "time", SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)), \
+             patch.object(driver, "drive", side_effect=drive), \
+             patch.object(driver, "read_state", return_value=mode), \
+             patch.object(driver, "running_state", return_value=mode), \
+             patch.object(driver, "send_zero", return_value=mode) as zero:
+            driver.run(None, s.stopped, live_target=s.motor_target, on_encoder=s.encoder)
+        self.assertIn((.5, driver.raw_target(.012)), raw_values)
+        self.assertEqual(raw_values[-1], (0., driver.raw_target(.024)))
+        self.assertEqual(zero.call_count, 2)
+
+    def test_missing_encoder_stops_only_real_assist_and_zero_resets(self):
+        now = 0.
+        state = k.Knob(lambda: now)
+        state.sample(0)
+        state.sample(1)
+        state.click()
+        for i in range(15):
+            now += .1
+            state.sample(1)
+            self.assertGreater(state.target(), 0)  # 预演无电机
+        state.motor_target()
+        state.encoder(now, 123, 0)
+        now += .05
+        state.encoder(now, 123, 0)
+        state.sample(0)
+        self.assertIsNone(state.encoder_seen)
+        state.sample(1)
+        state.motor_target()
+        for i in range(6):
+            now += .1
+            state.sample(1)
+        self.assertIn("电机编码器", state.reason)
+        self.assertEqual(state.target(), 0.)
+
     def test_screen_to_rs485_then_screen_loss(self):
         state, fake = k.Knob(), Motor()
         fake.mode = driver.CURRENT
@@ -107,7 +164,8 @@ class Mapping(unittest.TestCase):
         deadline = time.monotonic()+6
         with emulator(fake) as (fd, _), patch.object(driver.m, "PERIOD", .002):
             result = k.serve(screen, state, tiles, motor_port="模拟电机",
-                             run_motor=lambda s, _: driver.run(fd, s.stopped, live_target=s.target))
+                             run_motor=lambda s, _: driver.run(fd, s.stopped, live_target=s.motor_target,
+                                                               on_encoder=s.encoder))
         self.assertEqual(result, 1)
         self.assertIn("超时", state.reason)
         self.assertEqual(max(fake.values), driver.raw_target(.040))
