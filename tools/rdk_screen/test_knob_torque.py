@@ -28,20 +28,18 @@ class Mapping(unittest.TestCase):
         s.click()
         self.assertIsNone(s.started)
         s.sample(15)
+        self.assertEqual((s.started, s.mode, s.target()), (0., 0, 0.))
         now = .1
         s.sample(0)
-        self.assertEqual(s.step, 1)
-        for i in range(7):
+        self.assertEqual(s.target(), .008)
+        s.click()
+        s.click()
+        self.assertEqual((s.mode, s.target()), (1, .008))
+        for i in range(4):
             now += .1
             s.sample(0)
         s.click()
-        self.assertIsNone(s.started)  # 非零档位不允许解锁
-        s.sample(15)
-        for i in range(7):
-            now += .1
-            s.sample(15)
-        s.click()
-        self.assertIsNotNone(s.started)
+        self.assertEqual((s.mode, s.target(), s.started), (0, .008, 0.))
         s.sample(1)
         self.assertEqual(s.target(), .016)
         now += .26
@@ -74,25 +72,30 @@ class Mapping(unittest.TestCase):
         class Screen:
             index = last_step = 0
             data = b""
-            clicked = falling = False
+            moved = falling = False
+            toggle_sent = False
+            modes = None
             dropped = False
             def write(self, data):
                 if data != k.PROBE:
                     self.last_step = int.from_bytes(data[6:8], 'big')
+                    self.modes.append(int.from_bytes(data[8:10], 'big'))
                     return
                 if self.falling and fake.values[-1:] == [driver.raw_target(.016)]:
                     return  # 失联时保持端口打开，但没有有效应答
-                if self.clicked and not self.dropped:
+                if self.moved and not self.dropped:
                     self.dropped = True
                     return  # 已解锁时偶发漏一帧，不应退出
-                if self.clicked:
+                if self.moved:
                     if fake.values[-1:] == [driver.raw_target(.040)]:
                         self.falling = True
                     self.index = 2 if self.falling else min(5, self.index+1)
                 self.data += frame(k.PROBE[3:8]+struct.pack('>H', self.index))
-                if not self.clicked and state.still and time.monotonic()-state.still > .55:
+                if fake.values and not self.moved:
+                    self.moved = True  # 电机已自行接收零指令，未按键才开始旋转
+                if self.index == 4 and not self.toggle_sent:
                     self.data += frame(struct.pack('>BHH', 0x41, TOGGLE, 1))
-                    self.clicked = True
+                    self.toggle_sent = True
             def read(self, _):
                 time.sleep(.005)
                 if time.monotonic() > deadline:
@@ -100,6 +103,7 @@ class Mapping(unittest.TestCase):
                 data, self.data = self.data, b""
                 return data
         screen = Screen()
+        screen.modes = []
         deadline = time.monotonic()+6
         with emulator(fake) as (fd, _), patch.object(driver.m, "PERIOD", .002):
             result = k.serve(screen, state, tiles, motor_port="模拟电机",
@@ -110,9 +114,10 @@ class Mapping(unittest.TestCase):
         self.assertEqual(fake.values[-1], 0)
         self.assertTrue(screen.falling)
         self.assertTrue(screen.dropped)
+        self.assertIn(1, screen.modes)
         self.assertEqual(screen.last_step, 0)
 
-    def test_waiting_recovers_at_zero_then_times_out_on_noise(self):
+    def test_noisy_start_then_lost_link_does_not_rearm(self):
         now = 0.
         state = k.Knob(lambda: now)
         observed = []
@@ -124,8 +129,8 @@ class Mapping(unittest.TestCase):
                     observed.append(state.step)
                     return
                 self.count += 1
-                # 首帧丢失；中途静默超过 250 ms，恢复时索引重建而不是加力。
-                index = {3: 10, 4: 11, 18: 5}.get(self.count)
+                # 启动噪声超过 250 ms 不误解锁；首个有效索引归零，断联后不恢复。
+                index = {12: 10, 13: 11, 25: 5}.get(self.count)
                 body = k.PROBE[3:8]+struct.pack('>H', index or 0)
                 packet = frame(body)
                 self.data = packet if index is not None else packet[:-1]+bytes([packet[-1]^1])
@@ -139,6 +144,7 @@ class Mapping(unittest.TestCase):
                 if now > 7:
                     raise AssertionError("无有效数据时没有结束")
         self.assertEqual(k.serve(Screen(), state, ()), 1)
-        self.assertEqual(observed[:3], [0, 1, 0])
-        self.assertIn('5 秒', state.reason)
-        self.assertIsNone(state.started)
+        self.assertEqual(observed[:2], [0, 1])
+        self.assertGreater(state.started, k.LEASE)
+        self.assertIn('超时', state.reason)
+        self.assertEqual(state.target(), 0)

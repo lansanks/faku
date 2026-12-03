@@ -32,8 +32,8 @@ class Knob:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.lock = threading.RLock()
-        self.step = 0
-        self.index = self.last = self.still = self.started = None
+        self.step = self.mode = 0
+        self.index = self.last = self.started = self.last_toggle = None
         self.reason = None
 
     def stop(self, reason):
@@ -63,28 +63,26 @@ class Knob:
             if not 0 <= index < 16:
                 self.stop("无效的编码器索引")
                 return
-            if self.last is None or now - self.last >= LEASE:
-                self.step, self.index, self.still = 0, index, now
+            if self.last is None:
+                # 第一个绝对索引只用来对零，不把上次停留位置当成力矩。
+                self.step, self.index, self.last, self.started = 0, index, now, now
+                return
             distance = (index - self.index + 8) % 16 - 8
             # 过快或方向不可靠时宁可结束，不猜测指令。
             if abs(distance) > 3:
                 self.stop("旋转跨档过多，无法可靠判向")
                 return
-            if distance:
-                self.still = now
             self.step = max(0, min(50, self.step + distance))
             self.index, self.last = index, now
 
     def click(self):
         with self.lock:
             now = self.clock()
-            if self.stopped():
+            if self.stopped() or self.started is None:
                 return
-            if self.started is not None:
-                self.stop("收到停止双击")
-            elif (self.last is not None and now-self.last < LEASE
-                  and self.step == 0 and now-self.still >= .5):
-                self.started = now
+            if self.last_toggle is None or now-self.last_toggle >= .35:
+                self.mode = 1-self.mode
+                self.last_toggle = now
 
 
 def motor_worker(state, port):
@@ -115,7 +113,7 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
             now = state.clock()
             # 出力后的 250 ms 看门狗由 stopped() 和电机线程独立检查。
             if state.started is None and now - (state.last if state.last is not None else opened) >= WAIT_SCREEN:
-                state.stop("待确认：连续 5 秒无有效编码器应答，请检查屏幕通信")
+                state.stop("启动等待：连续 5 秒无有效编码器应答，请检查屏幕通信")
                 break
             # 丢帧不阻塞下一轮，也不追发过期的查询。每轮最多采纳一条合法应答。
             if now >= probe_at:
@@ -130,14 +128,15 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
                         state.click()
             if state.stopped():
                 break
-            current = (state.step, state.started is not None)
+            current = (state.step, state.mode)
             if state.last is not None and current != previous:
-                display.update(0, state.step, state.step)
+                # 实机没有受阻检测，助力量为零；两种模式均不凭空改变目标。
+                display.update(state.mode, state.step, state.step)
                 screen.write(display.display(tiles))
-                print(f"{'调节中' if current[1] else '待确认'}：屏显 {state.step/10:.1f}，"
+                print(f"{'预加载助力（未启用自动减阻）' if state.mode else '恒定阻力'}：屏显 {state.step/10:.1f}，"
                       f"目标 {torque(state.step):.3f} N·m", flush=True)
                 previous = current
-            if current[1] and motor_port is not None and worker is None:
+            if state.started is not None and motor_port is not None and worker is None:
                 worker = threading.Thread(target=drive)
                 worker.start()
     finally:
@@ -153,7 +152,7 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
         print("已结束："+state.reason, flush=True)
     if failures:
         raise RuntimeError(f"电机异常：{failures[0]}；请切断独立电源并检查") from failures[0]
-    return 0 if state.reason in ("收到停止双击", "终端请求停止", "本次调试已满 60 秒") else 1
+    return 0 if state.reason in ("终端请求停止", "本次调试已满 60 秒") else 1
 
 
 def main():
@@ -180,7 +179,7 @@ def main():
         def write(self, data):
             return port.write(data)
     print(("真实空载台架" if args.confirm_bench else "预演（不打开电机）")
-          +"：零档静置半秒后双击开始；再次双击或 Ctrl+C 结束。", flush=True)
+          +"：自动归零，旋转调力；双击切模式，不是停止键。Ctrl+C 结束。", flush=True)
     with serial.Serial(args.screen_port, 57600, timeout=.01, write_timeout=.1, exclusive=True) as port:
         fcntl.ioctl(port.fileno(), termios.TIOCEXCL)
         port.reset_input_buffer()
