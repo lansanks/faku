@@ -3,7 +3,7 @@
 # Usage: ./run_bench.sh start|stop|status
 set -eu
 UNIT=innox-link-encoder-live
-DIR=/home/sunrise/innox-link-encoder
+DIR=$(cd "$(dirname "$0")" && pwd)
 
 status() {
     systemctl is-active "$UNIT" 2>/dev/null || true
