@@ -13,7 +13,7 @@ import threading
 import time
 
 from bridge_state import Decoder, State, TOGGLE, selector_probe
-from period_assist import MAX_RELIEF, SLOW_LIMIT, ProfileAssist, TURN
+from period_assist import MAX_RELIEF, SLOW_LIMIT, TURN_WAIT, ProfileAssist, TURN
 
 HERE = Path(__file__).resolve().parent
 PROBE = selector_probe()
@@ -93,6 +93,8 @@ class AssistTrace:
             label = "请求恢复设定阻力"
         elif relief < MAX_RELIEF <= old_relief:
             label = "减阻离开上限"
+        elif assist.near_stop_since == now:
+            label = "换向观察"
         if label is None and (elapsed < self.next_sample or assist.latest is None and not relief):
             return
 
@@ -315,7 +317,7 @@ def main():
           +"：自动归零，旋转调力；双击切模式，不是停止键。Ctrl+C 结束。", flush=True)
     if args.confirm_bench:
         print(f"助力日志：相对归零时刻；慢超过 {SLOW_LIMIT:.0%} 才减阻，最高 {MAX_RELIEF:.0%}；"
-              "目标是给定值，不是实测力矩。", flush=True)
+              f"接近停转先观察 {TURN_WAIT:.2f} s；目标是给定值，不是实测力矩。", flush=True)
     with serial.Serial(args.screen_port, 57600, timeout=.01, write_timeout=.1, exclusive=True) as port:
         fcntl.ioctl(port.fileno(), termios.TIOCEXCL)
         port.reset_input_buffer()

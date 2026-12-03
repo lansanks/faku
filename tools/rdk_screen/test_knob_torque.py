@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "rdk-x5-m0701a"))
 import constant_torque as driver
 from test_constant_torque import Motor
 from test_m0701a import emulator
-from test_period_assist import trajectory
+from test_period_assist import shortened_turn, trajectory
 
 
 class Mapping(unittest.TestCase):
@@ -158,32 +158,25 @@ class Mapping(unittest.TestCase):
         state.click()
         state.motor_target()
         logs = []
-        stop_angle = None
-        # 正常标定后缩短一趟行程，在其后验端点插入 2 帧静止。
-        motion = trajectory([1.]*17, spans=[8000]*14 + [4400] + [8000]*3)
-        for at, angle, rpm in motion:
+        for at, angle, rpm in shortened_turn():
             now = at
             state.sample(3)
-            if 13.95 <= now <= 14.05:
-                if stop_angle is None:
-                    stop_angle = angle
-                state.encoder(at, stop_angle, 0)
-            else:
-                state.encoder(at, angle, rpm)
+            state.encoder(at, angle, rpm)
             logs.extend(state.trace.drain())
-        saturated = next(i for i, line in enumerate(logs) if "][减阻达上限]" in line)
-        self.assertIn("[+13.950s]", logs[saturated])
-        self.assertIn("实测 +0 rpm", logs[saturated])
-        self.assertIn("慢 100.0%", logs[saturated])
-        self.assertIn("→ 50.0%（本帧计算）", logs[saturated])
-        self.assertIn("[开始减阻]", "\n".join(logs[:saturated]))
-        turn = next(line for line in logs[saturated+1:] if "阻力段 → 回程" in line)
+        observing = next(i for i, line in enumerate(logs) if "][换向观察]" in line)
+        self.assertIn("[+13.950s]", logs[observing])
+        self.assertIn("实测 +0 rpm", logs[observing])
+        self.assertIn("慢 100.0%", logs[observing])
+        self.assertIn("沿用减阻", logs[observing])
+        self.assertNotIn("[减阻达上限]", "\n".join(logs))
+        self.assertIn("[开始减阻]", "\n".join(logs[:observing]))
+        turn = next(line for line in logs[observing+1:] if "阻力段 → 回程" in line)
         self.assertIn("上段行程是标定的 77.", turn)
         self.assertIn("出现在 +13.950s", turn)
-        held = next(line for line in logs[saturated+1:] if "回程仅观察" in line)
-        self.assertIn("沿用减阻 50.0%", held)
-        self.assertIn("给定目标 0.012 / 设定 0.024 N·m", held)
-        self.assertIn("[请求恢复设定阻力]", "\n".join(logs[saturated+1:]))
+        held = next(line for line in logs[observing+1:] if "回程仅观察" in line)
+        self.assertIn("沿用减阻 25.2%", held)
+        self.assertIn("给定目标 0.018 / 设定 0.024 N·m", held)
+        self.assertIn("[请求恢复设定阻力]", "\n".join(logs[observing+1:]))
 
     def test_trace_labels_encoder_gap_without_clearing_relief(self):
         now = 0.

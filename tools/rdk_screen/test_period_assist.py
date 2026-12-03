@@ -32,6 +32,27 @@ def example(lo, hi, period, down=20, up=25):
     return Cycle(half(hi, lo, 0, down), half(lo, hi, period/2, up))
 
 
+def shortened_turn():
+    """保留两个零速帧，随后提前回头；用来回归日志里约 77% 行程的情况。"""
+    stop_angle = None
+    for now, raw, rpm in trajectory([1.]*17, spans=[8000]*14+[4400]+[8000]*3):
+        if 13.95 <= now <= 14.05:
+            if stop_angle is None:
+                stop_angle = raw
+            yield now, stop_angle, 0
+        else:
+            yield now, raw, rpm
+
+
+def at_resisting_middle():
+    assist = ProfileAssist()
+    for now, raw, rpm in trajectory([1.]*14):
+        assist.feed(now, raw, rpm)
+        if now >= 13.5:
+            return assist, now, raw
+    raise AssertionError("模拟轨迹未进入标定后的阻力段中部")
+
+
 class ProfileTests(unittest.TestCase):
     def test_five_cycles_reject_timing_and_span_outliers(self):
         cycles = [example(1000, 9000, 2, 20, 12), example(1190, 9490, 2.1, 22, 13),
@@ -72,20 +93,21 @@ class ProfileTests(unittest.TestCase):
         self.assertTrue(all(r[2] >= 0 and r[2] <= .5 for r in rows))
         self.assertTrue(all(r[3] is assist.profile for r in rows if r[3] is not None))
 
-    def test_same_real_speed_different_return_and_middle_stop(self):
+    def test_same_real_speed_different_return(self):
         assist = ProfileAssist()
         for now, raw, rpm in trajectory([1.]*12+[4., 1., 1., 1.]):
             assist.feed(now, raw, rpm)
             self.assertEqual(assist.fraction, 0.)
-        for now, raw, rpm in trajectory([1.]*2):
-            assist.feed(20.+now, raw, rpm)  # 先断段，再重新确认半程起点
-            if assist.latest and assist.latest.direction == -1:
-                for j in range(3):
-                    assist.feed(20.+now+(j+1)*.05, raw, 0)
-                self.assertEqual(assist.fraction, .5)
-                break
-        else:
-            self.fail("没有进入已确认的阻力段中段")
+
+    def test_middle_stop_relieves_only_after_continuous_confirmation(self):
+        assist, now, raw = at_resisting_middle()
+        self.assertGreaterEqual(assist.latest.reference_rpm, 20)
+        for j in range(1, 10):
+            held = assist.feed(now+j*.05, raw, 0)
+            self.assertIn("疑似换向", held)
+            self.assertEqual(assist.fraction, 0.)
+        assist.feed(now+.51, raw, 0)
+        self.assertEqual(assist.fraction, .5)
 
     def test_no_new_relief_at_ends_and_preserves_during_return(self):
         assist = ProfileAssist()
@@ -96,15 +118,45 @@ class ProfileTests(unittest.TestCase):
                 self.assertEqual(assist.fraction, 0.)
             if now > 13. and assist.latest and assist.latest.direction < 0:
                 # 中段卡住后沿正向回去，不应突然恢复设定力矩。
-                assist.feed(now+.05, raw, 0)
+                for j in range(1, 12):
+                    assist.feed(now+j*.05, raw, 0)
                 self.assertEqual(assist.fraction, .5)
                 for j in range(1, 8):
-                    assist.feed(now+(j+1)*.05, (raw+j*140) % TURN, 5)
+                    assist.feed(now+(j+11)*.05, (raw+j*140) % TURN, 5)
                     self.assertEqual(assist.fraction, .5)
                 self.assertEqual(assist.tracker.direction, 1)
                 break
         else:
             self.fail("没有进入阻力段中段")
+
+    def test_early_reversal_keeps_prior_relief_instead_of_jump_to_max(self):
+        assist = ProfileAssist()
+        previous = 0.
+        for now, raw, rpm in shortened_turn():
+            assist.feed(now, raw, rpm)
+            if 13.9 <= now <= 14.4:
+                if now < 13.95:
+                    previous = assist.fraction
+                    self.assertGreater(previous, 0.)
+                self.assertEqual(assist.fraction, previous)
+        self.assertEqual(assist.fraction, 0.)
+
+    def test_angle_reversal_cancels_wait_even_if_rpm_reports_zero(self):
+        assist, now, raw = at_resisting_middle()
+        for j in range(1, 10):
+            assist.feed(now+j*.05, raw, 0)
+        held = assist.feed(now+.51, (raw+180) % TURN, 0)
+        self.assertIn("等待确认换向", held)
+        self.assertIsNone(assist.near_stop_since)
+        self.assertEqual(assist.fraction, 0.)
+
+    def test_gap_cancels_pending_stop_without_consuming_wait(self):
+        assist, now, raw = at_resisting_middle()
+        assist.feed(now+.05, raw, 0)
+        self.assertIsNotNone(assist.near_stop_since)
+        assist.feed(now+.60, raw, 0)
+        self.assertIsNone(assist.near_stop_since)
+        self.assertEqual(assist.fraction, 0.)
 
     def test_drops_discontinuous_repetition_and_ignores_jitter(self):
         tracker = TurningPoints()

@@ -13,6 +13,9 @@ MIN_REFERENCE_RPM = 3.
 EDGE = .10  # 两端不作新减阻决策
 SLOW_LIMIT = .40
 MAX_RELIEF = .50
+NEAR_STOP_RATIO = .20  # 只对接近停转的帧等待确认，不延后普通减速响应
+TURN_WAIT = .45  # 实测从零转速到确认换向最长约 0.40 秒
+REVERSE_HINT = HYST // 4  # 已回退约 1.4°，不必等 5.6° 的正式换向才阻止加码
 
 
 @dataclass(frozen=True)
@@ -198,8 +201,14 @@ class ProfileAssist:
         self.cycles = []
         self.profile = None
         self.fraction = 0.
+        self.near_stop_since = None
         self.latest = None
         self.event = "速度标定：等待第一个可确认换向；前 5 个完整收放不减阻"
+
+    def hold(self, reason):
+        # 反向、断段和不可比较的帧不能计入连续低速等待时间。
+        self.near_stop_since = None
+        return reason
 
     def feed(self, now, raw, rpm):
         """返回本帧未重算减阻的原因，仅供日志。"""
@@ -211,34 +220,42 @@ class ProfileAssist:
             if 0 < len(self.cycles) < WARMUP:
                 self.event = (f"速度标定 {len(self.cycles)}/{WARMUP}："
                               "角度轨迹中断，保留完整样本，等待新换向")
-            return "角度轨迹断段"
+            return self.hold("角度轨迹断段")
         if stroke is not None and len(self.cycles) < WARMUP:
             self.record(stroke)
         t, p = self.tracker, self.profile
         if p is None:
-            return "尚未标定"
+            return self.hold("尚未标定")
         if t.anchor is None:
-            return "等待确认半程起点"
-        if rpm * t.direction < 0:
-            return "方向变化，等待确认换向"
+            return self.hold("等待确认半程起点")
+        if rpm * t.direction < 0 or (t.direction < 0 and t.pos-t.points[t.extreme].theta >= REVERSE_HINT):
+            return self.hold("方向变化，等待确认换向")
         # 以本半程已经确认的起点对齐平移，用标定行程估算进度。
         # 到达另一端以前不知道当次实际行程，绝不向曲线外推。
         span = p.upper - p.lower
         theta = (p.lower if t.direction > 0 else p.upper) + t.pos - t.anchor.theta
         u = (theta - p.lower) / span
         if not EDGE < u < 1. - EDGE:
-            return "端点区或超出标定行程"
+            return self.hold("端点区或超出标定行程")
         reference = p.speed_at(t.direction, u)
         if reference < MIN_REFERENCE_RPM:
-            return "参考速度过低"
+            return self.hold("参考速度过低")
         slowdown = 1. - abs(rpm) / reference
         self.latest = Comparison(t.direction, theta, abs(rpm), reference, slowdown)
         # 台架给定为正向转矩：只有角度下降时电机才在阻碍运动。
         # 端点、反向和无可比数据期间保持已有减阻，不在换向处突然重新加力。
-        if t.direction < 0:
-            self.fraction = relief_for(slowdown)
-            return None
-        return "回程仅观察"
+        if t.direction > 0:
+            return self.hold("回程仅观察")
+        if abs(rpm) <= max(1., NEAR_STOP_RATIO * reference):
+            if self.near_stop_since is None:
+                self.near_stop_since = now
+            duration = now - self.near_stop_since
+            if duration < TURN_WAIT:
+                return f"疑似换向，低速观察 {duration:.2f}/{TURN_WAIT:.2f} s"
+        else:
+            self.near_stop_since = None
+        self.fraction = relief_for(slowdown)
+        return None
 
     def record(self, stroke):
         if self.first is None:
