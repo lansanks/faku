@@ -34,15 +34,70 @@ function overview(){
 function home(id='home'){
  page=origin=id
  let mine=id==='me'
- screen(mine?`<button class="person row" onclick="edit()" aria-label="编辑资料">${avatar(profile.avatar)}<span class="grow"><strong id="username"></strong><small>${paired?`已匹配 · ${deviceName}（模拟）`:'未匹配 · 记录仅保存在本机'}</small></span>${icon('next',18)}</button>`+overview()+'<div id="trend"></div>'+section('训练记录',periodMenu())+'<div id="history"></div>':`<div class="row headline"><h1>运动</h1><small>${date(now)}　星期${'日一二三四五六'[now.getDay()]}</small></div>`+deckMarkup()+weekly()+section('最近训练',`<button class="link" onclick="home('me')">全部记录 ${icon('next',15)}</button>`)+record(records[0],0))
- if(!mine){mountDeck();return}
+ screen(mine?`<button class="person row" onclick="edit()" aria-label="编辑资料">${avatar(profile.avatar)}<span class="grow"><strong id="username"></strong><small>${paired?`已匹配 · ${deviceName}（模拟）`:'未匹配 · 记录仅保存在本机'}</small></span>${icon('next',18)}</button>`+overview()+'<div id="trend"></div>'+section('训练记录',periodMenu())+'<div id="history"></div>':`<div class="row headline"><h1>运动</h1></div>`+deckMarkup()+presetPanel()+weekly()+section('最近训练',`<button class="link" onclick="home('me')">全部记录 ${icon('next',15)}</button>`)+record(records[0],0))
+ if(!mine){previewStep=savedStep;mountDeck();return}
  $('#username').textContent=profile.name;trend()
 }
 let historyPeriod='month'
-function periodMenu(){
- const periods=[['week','最近 7 天'],['month','最近一个月'],['quarter','最近三个月'],['half','最近半年'],['year','最近一年'],['all','全部时间']]
- return `<select aria-label="训练记录时间" onchange="historyPeriod=this.value;renderHistory()">${periods.map(([id,label])=>`<option value="${id}" ${historyPeriod===id?'selected':''}>${label}</option>`).join('')}</select>`
+const periods=[['week','最近 7 天'],['month','最近一个月'],['quarter','最近三个月'],['half','最近半年'],['year','最近一年'],['all','全部时间']]
+const projects=[['-1','全部项目'],...trainingCards.map(([name],i)=>[String(i),name])]
+function filterButton(kind){
+ const time=kind==='period',options=time?periods:projects
+ const current=options.find(([key])=>key===(time?historyPeriod:String(filterId)))
+ return `<button class="filterButton" data-filter="${kind}" aria-label="${time?'训练记录时间':'筛选训练项目'}" aria-haspopup="listbox" aria-expanded="false" onclick="openFilter(this)">${current[1]}${icon('next',14)}</button>`
 }
+function periodMenu(){return filterButton('period')}
+let activeFilter
+function closeFilter(restore=false){
+ if(!activeFilter)return false
+ const {trigger,menu}=activeFilter
+ activeFilter=null;menu.remove()
+ trigger.setAttribute('aria-expanded','false')
+ trigger.removeAttribute('aria-controls')
+ if(restore)trigger.focus({preventScroll:true})
+ return true
+}
+function openFilter(trigger){
+ if(activeFilter?.trigger===trigger){closeFilter(true);return}
+ closeFilter()
+ const kind=trigger.dataset.filter,time=kind==='period',options=time?periods:projects
+ const current=time?historyPeriod:String(filterId)
+ const menu=document.createElement('div')
+ menu.className='filterMenu';menu.id='filterList';menu.setAttribute('role','listbox')
+ menu.setAttribute('aria-label',trigger.getAttribute('aria-label'))
+ menu.innerHTML=options.map(([key,label])=>`<button role="option" aria-selected="${key===current}" data-value="${key}">${label}</button>`).join('')
+ app.append(menu);activeFilter={trigger,menu,scroll:$('main').scrollTop,width:app.clientWidth,height:app.clientHeight}
+ trigger.setAttribute('aria-expanded','true');trigger.setAttribute('aria-controls',menu.id)
+ const anchor=trigger.getBoundingClientRect(),box=app.getBoundingClientRect()
+ const bottom=$('nav').getBoundingClientRect().top-anchor.bottom-6,top=anchor.top-box.top-7
+ const above=bottom<menu.scrollHeight&&top>bottom
+ menu.style.right=(box.right-anchor.right)+'px'
+ menu.style[above?'bottom':'top']=(above?box.bottom-anchor.top:anchor.bottom-box.top)+4+'px'
+ menu.style.maxHeight=Math.max(44,above?top:bottom)+'px'
+ const selected=menu.querySelector('[aria-selected=true]')
+ menu.scrollTop=Math.max(0,selected.offsetTop-menu.clientHeight/2)
+ selected.focus({preventScroll:true})
+ menu.onclick=e=>{
+  const option=e.target.closest('[role=option]')
+  if(!option)return
+  const key=option.dataset.value
+  closeFilter()
+  if(time){historyPeriod=key;trigger.outerHTML=periodMenu();renderHistory()}
+  else {filterId=Number(key);trend()}
+  document.querySelector('[data-filter="'+kind+'"]').focus({preventScroll:true})
+ }
+ menu.onkeydown=e=>{
+  if(e.key==='Escape'){e.preventDefault();closeFilter(true);return}
+  if(e.key==='Tab'){closeFilter(true);return}
+  const dir={ArrowUp:-1,ArrowDown:1}[e.key]
+  if(dir){e.preventDefault();const items=[...menu.children];items[(items.indexOf(e.target)+dir+items.length)%items.length].focus()}
+ }
+}
+document.addEventListener('pointerdown',e=>{
+ if(activeFilter&&!activeFilter.menu.contains(e.target)&&!activeFilter.trigger.contains(e.target))closeFilter()
+},true)
+document.addEventListener('scroll',e=>{if(activeFilter&&e.target===$('main')&&Math.abs(e.target.scrollTop-activeFilter.scroll)>2)closeFilter()},true)
+window.addEventListener('resize',()=>{if(activeFilter&&(activeFilter.width!==app.clientWidth||activeFilter.height!==app.clientHeight))closeFilter()})
 function historyStart(period,today=new Date()){
  if(period==='all')return -Infinity
  const y=today.getFullYear(),m=today.getMonth(),d=today.getDate()
@@ -69,7 +124,7 @@ function trend(){
   points.push({r,value:[...latest.values()].reduce((a,b)=>a+b,0)/latest.size})
  }
  const p=points.slice(-spanCount)
- $('#trend').innerHTML=section('训练趋势',`<select aria-label="筛选训练项目" onchange="filterId=Number(this.value);trend()">${['全部项目',...trainingCards.map(a=>a[0])].map((x,i)=>`<option value="${i-1}" ${i-1===filterId?'selected':''}>${x}</option>`).join('')}</select>`)+`<div class="panel trend"><div class="row"><button class="link" onclick="explain()">综合独立率 ⓘ</button><div class="ranges">${[8,16,Infinity].map(n=>`<button class="${n===spanCount?'sel':''}" onclick="spanCount=${n};trend()">${isFinite(n)?n+' 场':'全部'}</button>`).join('')}</div></div><div id="linePlot"></div></div>`
+ $('#trend').innerHTML=section('训练趋势',filterButton('project'))+`<div class="panel trend"><div class="row"><button class="link" onclick="explain()">综合独立率 ⓘ</button><div class="ranges">${[8,16,Infinity].map(n=>`<button class="${n===spanCount?'sel':''}" onclick="spanCount=${n};trend()">${isFinite(n)?n+' 场':'全部'}</button>`).join('')}</div></div><div id="linePlot"></div></div>`
  renderHistory()
  if(!p.length){$('#linePlot').innerHTML='<p class="sub">完成训练后显示趋势</p>';return}
  const lo=Math.max(0,Math.floor(Math.min(...p.map(o=>o.value))/10)*10-5),hi=Math.min(100,Math.ceil(Math.max(...p.map(o=>o.value))/10)*10+5)

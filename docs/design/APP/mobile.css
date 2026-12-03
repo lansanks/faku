@@ -1,8 +1,8 @@
 #app{background:radial-gradient(ellipse 100% 44% at 4% -13%,#56260566,transparent),#0B0B0C}
-.art{position:absolute;inset:0;display:block;pointer-events:none;background:url(cables.png) var(--x) var(--y)/200% 300% no-repeat}
-.art.tile0{background:url(pulldown.png) center 24%/cover}
+.art{position:absolute;inset:0;display:block;pointer-events:none;overflow:hidden}
+.art::before{content:"";position:absolute;inset:0;background:url(pinx-models.png) var(--x) var(--y)/200% 400% no-repeat;transform:scale(1.015)}
 .hero.mini>.art{position:absolute}.hero.mini>.glass{position:absolute;padding:11px 16px}
-.hero.mini:before{display:none}.thumb,.avatar{display:block;position:relative;overflow:hidden;flex:none;background:#222}.thumb .art:not(.tile0),.avatar .art:not(.tile0){width:150%;left:-25%}
+.hero.mini:before{display:none}.thumb,.avatar{display:block;position:relative;overflow:hidden;flex:none;background:#222}.thumb .art,.avatar .art{width:150%;left:-25%}
 .avatar{width:56px;height:56px;border-radius:50%;outline:1px solid #ffffff38}.person{width:100%;text-align:left;gap:15px;margin:8px 0 22px}.person strong{font-size:23px;overflow-wrap:anywhere}.person small,#reading small{display:block;margin-top:6px}
 .person .grow{min-width:0}.avatars{display:flex;gap:6px;flex-wrap:wrap;margin:20px 0}.avatars .avatar{width:36px;height:36px}.avatars button{padding:2px;border-radius:50%}.picked{outline:2px solid var(--o)}#nickname{display:block;width:100%;margin-top:10px;background:#101011;color:white;padding:13px;border:1px solid #ffffff30;border-radius:14px}
 header .pair,.pair,.ranges,select{background:#ffffff0c;border:1px solid #ffffff1a;border-radius:99px;padding:7px 13px;min-height:35px;font-size:13px;display:inline-flex;align-items:center;gap:4px}
@@ -50,3 +50,24 @@ header .pair{font-weight:500;letter-spacing:.02em;padding:8px 13px;gap:6px;backg
 .num,.huge{font-style:italic;font-weight:750;font-variant-numeric:tabular-nums}
 .primary,nav button.active,.go{color:#0B0B0C;background:var(--o)}
 @media(prefers-reduced-motion:reduce){.steps i{transition:none}}
+
+/* Keep both pickers in the document so WebView never opens a system dialog. */
+.filterButton{display:inline-flex;align-items:center;justify-content:space-between;gap:11px;color:#fafafa;background:#212123;border:1px solid #ffffff20;border-radius:24px;padding:0 12px 0 16px;font-size:14px;min-height:38px}
+.filterButton svg{transform:rotate(90deg);transition:transform .18s}
+.filterButton[aria-expanded=true] svg{transform:rotate(-90deg)}
+.filterMenu{position:absolute;z-index:12;overflow-y:auto;overscroll-behavior:contain;width:148px;border-radius:14px;padding:4px;background:#202022;border:1px solid #ffffff29;box-shadow:0 10px 30px #0008;animation:rise .15s ease-out}
+.filterMenu button{display:flex;justify-content:space-between;align-items:center;width:100%;padding:0 12px;min-height:40px;font-size:14px;border-radius:9px}
+.filterMenu button[aria-selected=true]{background:#fd580022;color:#ff8546;font-weight:600}
+.filterMenu button[aria-selected=true]:after{content:"";width:6px;height:11px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg) translateY(-2px)}
+.filterMenu button:focus-visible,.filterButton:focus-visible{outline:1px solid var(--o);outline-offset:-2px}
+@media(hover:hover){.filterMenu button:hover{background:#ffffff12}}
+
+/* Keep hands and cable attachments clear of the card caption. */
+.deck #track{height:auto;min-height:0}
+.deck #track::before{content:"";display:block;padding-top:62.5%;height:64px;box-sizing:content-box}
+.photo>.art,.hero.mini>.art{bottom:64px;transform-origin:50% 15%}
+.photo>.glass,.hero.mini>.glass{height:64px;padding:8px 15px;background:linear-gradient(105deg,#272526,#121214)}
+.hero.mini{height:auto;aspect-ratio:auto;padding:0;background:#101012}
+.hero.mini::after{content:"";display:block;padding-top:62.5%;height:64px;box-sizing:content-box}
+.thumb .tile1,.avatar .tile1{left:-49%}
+.thumb .tile2,.avatar .tile2{left:-7%}

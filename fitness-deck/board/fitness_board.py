@@ -14,6 +14,10 @@ def describe(packet):
     if len(packet) != 5:
         raise ValueError("数据包长度错误")
     version, direction, before, after, seq = packet
+    if version == 3:
+        if direction != 3 or before > 50 or after != 0:
+            raise ValueError("阻力预设数据错误")
+        return f"#{seq:03d} 手机预设 {before / 10:.1f} kg · 仅记录"
     cards = {1: CARDS, 2: PINX_CARDS}.get(version)
     if not cards or direction not in (1, 2) or max(before, after) >= len(cards):
         raise ValueError("未知版本、方向或卡号")
@@ -66,6 +70,7 @@ def serve(adapter):
         values = {"UUID": SERVICE, "Primary": dbus.Boolean(True)}
 
     class Characteristic(Properties):
+        preset_tenths = None
         iface = gc
         values = {"Service": dbus.ObjectPath(svc), "UUID": EVENT,
                   "Flags": dbus.Array(["write"], signature="s")}
@@ -75,7 +80,10 @@ def serve(adapter):
             try:
                 if options.get("offset", 0):
                     raise ValueError("不支持分段写入")
-                message = describe(bytes(value))
+                packet = bytes(value)
+                message = describe(packet)
+                if packet[0] == 3:
+                    self.preset_tenths = packet[2]
             except ValueError as exc:
                 raise dbus.exceptions.DBusException(str(exc), name=bluez + ".Error.Failed")
             peer = str(options.get("device", "手机")).split("/")[-1]

@@ -4,7 +4,7 @@ const icon=(name,n=22)=>`<svg width="${n}" height="${n}" viewBox="0 0 24 24" fil
 const logo='<img class="logo" src="brand/PINX-primary-white-ink.svg" alt="PINX">'
 const symbol='<img class="pinx-symbol" src="brand/PINX-symbol.svg" alt="">'
 const deviceName='PINX 01'
-let page='home',paired=localStorage.clipPairV1==='1',base=20,selected,origin='home',group=0,rep=0,metric=0,timer,started,sets,rest=false,mode='预加载助力',extra=5
+let page='home',paired=!window.Deck&&localStorage.clipPairV1==='1',base=20,selected,origin='home',group=0,rep=0,metric=0,timer,started,sets,rest=false,mode='预加载助力',extra=5
 const now=new Date(),day=86400000,monday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-(now.getDay()+6)%7).getTime()
 const pad=n=>String(n).padStart(2,'0'),date=t=>{let d=new Date(t);return (d.getMonth()+1)+'月'+d.getDate()+'日'},clock=t=>pad(Math.floor(t/60))+':'+pad(t%60)
 const elapsed=()=>Math.floor((Date.now()-started)/1000)
@@ -31,6 +31,7 @@ function screen(body,foot='',title='',back=''){
  document.title='PINX · '+(title||(page==='me'?'我的':'运动'))
  app.dataset.page=page;app.innerHTML=`<header>${title?`<button aria-label="返回" onclick="${back}">${icon('back')}</button><strong>${title}</strong>${symbol}`:logo+device()}</header><main>${body}</main>${foot?'<footer>'+foot+'</footer>':`<nav>${[['home','sport','运动'],['me','me','我的']].map(([id,i,label])=>`<button class="${page===id?'active':''}" onclick="home('${id}')">${icon(i,24)}${label}</button>`).join('')}</nav>`}`
  if(window.pinxSync)window.pinxSync()
+ else if(page==='home')syncStatus()
 }
 function modal(title,body,ok,action,cancel='取消'){
  closeModal()
@@ -43,10 +44,8 @@ function weekly(){
 }
 function prep(){
  page='prep'
- screen(hero()+section('基础配重','<small>器械插销档位</small>')+`<div class="panel center"><div class="weight row"><button aria-label="减少配重" onclick="adjust(-2.5)">−</button><input type="number" aria-label="基础配重" inputmode="decimal" min="0" step="any" value="${base}" oninput="updateBase()"><b>kg</b><button aria-label="增加配重" onclick="adjust(2.5)">+</button></div><div id="sum" class="sub"></div></div>`+section('智能配重片',device())+`<div class="line row"><span>当前模式</span>${paired?mode:'未连接'}</div><div class="line row"><span>当前附加阻力</span>${paired?extra.toFixed(1)+' kg':'—'}</div><p class="sub">模式与附加阻力由设备旋钮设置。</p>`,`<button id="start" class="primary" onclick="paired?begin():pair(true)">开始运动</button>`,'运动准备','home()')
+ screen(hero()+section('基础配重','<small>器械插销档位</small>')+`<div class="panel center"><div class="weight row"><button aria-label="减少配重" onclick="adjust(-2.5)">−</button><input type="number" aria-label="基础配重" inputmode="decimal" min="0" step="any" value="${base}" oninput="updateBase()"><b>kg</b><button aria-label="增加配重" onclick="adjust(2.5)">+</button></div><div id="sum" class="sub"></div></div>`+section('智能配重片',device())+`<div class="line row"><span>当前模式</span>${paired?mode:'未连接'}</div><div class="line row"><span>当前附加阻力</span>${paired?extra.toFixed(1)+' kg':'—'}</div><p class="sub">附加阻力使用首页预设，模式由设备旋钮设置。</p>`,`<button id="start" class="primary" onclick="paired?begin():pair(true)">开始运动</button>`,'运动准备','home()')
  updateBase()
 }
 function adjust(n){$('input').value=Math.max(0,Number($('input').value)+n).toFixed(1);updateBase()}
 function updateBase(){let v=$('input').valueAsNumber,valid=Number.isFinite(v)&&v>0;if(valid)base=v;$('#start').disabled=!valid;$('#sum').textContent=!valid?'请输入大于 0 的基础配重':window.Deck?'模拟起始负荷 '+(v+extra).toFixed(1)+' kg':paired?'已标定 1∶1 · 起始负荷 '+(v+extra).toFixed(1)+' kg':'开始前请确认蓝牙连接'}
-
-

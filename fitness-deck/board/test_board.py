@@ -13,6 +13,13 @@ class Events(unittest.TestCase):
                 self.assertIn("左滑" if delta == 1 else "右滑", text)
                 self.assertIn(f"→ {end + 1:02d}", text)
 
+    def test_preset(self):
+        for step in range(51):
+            self.assertIn(f"{step / 10:.1f} kg", describe(bytes([3, 3, step, 0, 255])))
+        for packet in ([3, 3, 51, 0, 0], [3, 3, 25, 1, 0], [3, 2, 25, 0, 0]):
+            with self.assertRaises(ValueError):
+                describe(bytes(packet))
+
     def test_invalid(self):
         for packet in (b"", bytes([1, 1, 0, 1]), bytes([3, 1, 0, 1, 0]), bytes([2, 1, 6, 7, 0]),
                        bytes([1, 0, 0, 1, 1]), bytes([1, 1, 2, 1, 8]),

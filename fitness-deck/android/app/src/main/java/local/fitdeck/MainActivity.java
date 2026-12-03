@@ -1,6 +1,11 @@
 package local.fitdeck;
 
 import android.Manifest;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.SoundPool;
+import android.view.HapticFeedbackConstants;
+import android.content.res.AssetFileDescriptor;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.*;
@@ -11,6 +16,11 @@ import android.webkit.*;
 import android.widget.ArrayAdapter;
 import java.util.*;
 import java.io.IOException;
+import java.io.File;
+import android.view.Gravity;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import org.json.JSONObject;
 
@@ -27,6 +37,74 @@ public final class MainActivity extends Activity {
     private AlertDialog picker;
     private WebView web;
     private Runnable timeout;
+    private FrameLayout intro;
+    private boolean pageReady, logoReady, fading;
+    private File introMarker;
+
+    private void attachContent() {
+        introMarker = new File(getCacheDir(), "pinx-intro-seen");
+        if (introMarker.exists()) { setContentView(web); return; }
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xff000000);
+        root.addView(web);
+        intro = new FrameLayout(this);
+        intro.setBackgroundColor(0xff000000);
+        intro.setClickable(true);
+        root.addView(intro);
+        float dp = getResources().getDisplayMetrics().density;
+        int size = Math.round(100 * dp);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(getResources().getIdentifier("pinx_icon", "drawable", getPackageName()));
+        mark.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable tile = new GradientDrawable();
+        tile.setColor(0xfffd5800);
+        tile.setCornerRadius(23 * dp);
+        mark.setBackground(tile);
+        mark.setClipToOutline(true);
+        mark.setAlpha(0f);
+        mark.setScaleX(.88f); mark.setScaleY(.88f);
+        intro.addView(mark, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        setContentView(root);
+        mark.post(() -> {
+            if (dead || intro == null) return;
+            mark.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(110).setDuration(420).start();
+            ui.postDelayed(() -> { logoReady = true; revealHome(); }, 870);
+            ui.postDelayed(() -> { if (!dead && intro != null) fadeIntro(); }, 4000);
+        });
+    }
+
+    private void revealHome() {
+        if (pageReady && logoReady) fadeIntro();
+    }
+
+    private void fadeIntro() {
+        if (dead || intro == null || fading) return;
+        fading = true;
+        intro.animate().alpha(0f).setDuration(240).withEndAction(() -> {
+            if (dead || intro == null) return;
+            ((FrameLayout)intro.getParent()).removeView(intro);
+            intro = null;
+            if (pageReady) {
+                try { introMarker.createNewFile(); } catch (IOException ignored) { }
+            }
+        }).start();
+    }
+    private SoundPool sounds;
+    private int detent, swipe;
+    private int loadSound(String file) {
+        try (AssetFileDescriptor fd = getAssets().openFd(file)) {
+            return sounds.load(fd, 1);
+        } catch (IOException ignored) { return 0; }
+    }
+    private void feedback(boolean tick) {
+        if (dead || !web.hasWindowFocus() || (tick && event == null)) return;
+        if (tick) web.performHapticFeedback(Build.VERSION.SDK_INT >= 34
+                ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK : HapticFeedbackConstants.CLOCK_TICK);
+        AudioManager audio = (AudioManager)getSystemService(AUDIO_SERVICE);
+        if (audio == null || audio.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) return;
+        float level = tick ? .11f : .09f;
+        sounds.play(tick ? detent : swipe, level, level, 1, 0, 1f);
+    }
     private boolean writing, dead;
     private int sequence;
     private String status = "未连接板子", detail = "可离线浏览训练卡", action = "连接板子";
@@ -35,6 +113,11 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         BluetoothManager manager = (BluetoothManager)getSystemService(BLUETOOTH_SERVICE);
         adapter = manager == null ? null : manager.getAdapter();
+        sounds = new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build();
+        detent = loadSound("detent.wav");
+        swipe = loadSound("swipe.wav");
         web = new WebView(this);
         web.setBackgroundColor(0xff000000);
         web.getSettings().setJavaScriptEnabled(true);
@@ -54,18 +137,27 @@ public final class MainActivity extends Activity {
                 }
                 return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",Collections.emptyMap(),null);
             }
-            @Override public void onPageFinished(WebView v, String url) { render(); }
+            @Override public void onPageFinished(WebView v, String url) { render(); pageReady = true; revealHome(); }
         });
         web.addJavascriptInterface(new Bridge(), "Deck");
-        setContentView(web);
+        attachContent();
         web.loadUrl("https://pinx.invalid/index.html");
     }
 
     public final class Bridge {
+        @JavascriptInterface public void feedback(boolean tick) {
+            ui.post(() -> MainActivity.this.feedback(tick));
+        }
         @JavascriptInterface public void connection() { ui.post(() -> {
             if (dead) return;
             if (gatt != null || scanning != null) reset("已断开连接");
             else begin();
+        }); }
+        @JavascriptInterface public void preset(int tenths) { ui.post(() -> {
+            if (dead || event == null || tenths < 0 || tenths > 50) return;
+            if (queue.size() >= 64) { reset("发送队列已满，请重新连接"); return; }
+            queue.add(new byte[]{3, 3, (byte)tenths, 0, (byte)++sequence});
+            if (!writing) send();
         }); }
         @JavascriptInterface public void turn(int delta, int from, int to) { ui.post(() -> {
             if (dead || event == null || (delta != 1 && delta != -1) ||
@@ -174,8 +266,13 @@ public final class MainActivity extends Activity {
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int result) { ui.post(()->{
             if(g!=gatt || !writing || !EVENT.equals(c.getUuid())) return;
             if(result!=0) { reset("板端未确认写入（"+result+"），请确认已更新 PINX 板端脚本"); return; }
-            clearTimer(); int card=queue.remove()[3]+1; writing=false;
-            state("已连接 FitDeck","板端已收到 · 第 "+card+" 张","断开");
+            clearTimer(); byte[] sent=queue.remove(); writing=false;
+            if (sent[0] == 3) {
+                web.evaluateJavascript("window.presetAck && presetAck(" + sent[2] + ")", null);
+                state("已连接 FitDeck","板端收到预设 " + (sent[2]/10.0) + " kg · 未驱动电机","断开");
+            } else {
+                state("已连接 FitDeck","板端已收到 · 第 "+(sent[3]+1)+" 张","断开");
+            }
             if(!queue.isEmpty()) send();
         }); }
     };
@@ -203,6 +300,6 @@ public final class MainActivity extends Activity {
     }
     @Override public void onDestroy() {
         dead=true; reset(""); ui.removeCallbacksAndMessages(null);
-        web.removeJavascriptInterface("Deck"); web.destroy(); super.onDestroy();
+        sounds.release(); web.removeJavascriptInterface("Deck"); web.destroy(); super.onDestroy();
     }
 }

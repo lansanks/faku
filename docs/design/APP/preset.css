@@ -1,0 +1,14 @@
+.preset{margin-top:12px;padding:10px 17px 9px;border-radius:19px;animation:rise .18s ease-out}
+.precision{margin:0 0 5px}
+.precision button{border:1px solid #ffffff24;background:#ffffff0d;border-radius:50%;width:44px;height:44px;font-size:24px}
+.resistance{font:bold italic 42px/1.1 Arial;color:white;font-variant-numeric:tabular-nums;text-align:center}
+.resistance em{font-size:.56em;color:var(--o)}
+#ruler{position:relative;overflow:hidden;height:45px;touch-action:pan-y;cursor:grab;user-select:none;mask-image:linear-gradient(90deg,transparent,#000 12% 88%,transparent)}
+#ruler>svg{position:absolute;left:50%;top:0;max-width:none;overflow:visible;pointer-events:none;font-family:Arial,sans-serif}
+#ruler:after{content:"";position:absolute;left:calc(50% - 1.5px);height:24px;width:3px;background:var(--o);border-radius:4px}
+#presetStatus{width:100%;margin-bottom:12px;color:var(--o)}
+#presetStatus:disabled{color:#aaa}
+
+.preset[aria-disabled=true]{filter:grayscale(1)}
+.preset[aria-disabled=true]>*{opacity:.4;pointer-events:none}
+.preset[aria-disabled=true] button:disabled{opacity:1}

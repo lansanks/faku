@@ -3,6 +3,8 @@ if (window.Deck) {
   let state = '未连接板子', detail = '可离线体验模拟训练', action = '连接板子';
   paired = false;
   window.pinxSync = () => {
+    if (!paired) { acknowledged = null; inFlight = null; }
+    syncStatus();
     const label = paired ? 'RDK X5 · 已连接' : action === '连接板子' ? '连接设备' : state;
     document.querySelectorAll('.pair').forEach(button => {
       button.innerHTML = `<span class="orange">${icon('bt',18)}</span>`;
@@ -22,7 +24,7 @@ if (window.Deck) {
         rows[0].lastChild.textContent = mode + '（模拟）';
         rows[1].lastChild.textContent = extra.toFixed(1) + ' kg（模拟）';
       }
-      document.querySelector('main > p.sub').textContent = '训练和曲线均为本机模拟；蓝牙仅发送卡片切换，不控制器械。';
+      document.querySelector('main > p.sub').textContent = '训练和曲线均为本机模拟；蓝牙可发送阻力预设，板端仅记录，不驱动电机。';
     }
   };
   window.setLink = (s, d, a) => {
@@ -36,9 +38,11 @@ if (window.Deck) {
   pair = () => {
     if (!paired) { Deck.connection(); return; }
     const msg = document.createElement('p'); msg.textContent = detail;
-    modal('已连接 RDK X5', msg.outerHTML, '断开连接', 'Deck.connection()', '完成');
+    modal('已连接 RDK X5', msg.outerHTML + `<button class="secondary" id="presetStatus" onclick="commitStep(savedStep)">${statusText()}</button>`, '断开连接', 'Deck.connection()', '完成');
+    syncStatus();
   };
   window.pinxBack = () => {
+    if (closeFilter(true)) return true;
     if ($('.overlay')) { closeModal(); return true; }
     if (page === 'home') return false;
     if (page === 'live') modal('结束模拟训练？','<p>结束后可查看本次训练报告。</p>','结束','finish()','继续训练');

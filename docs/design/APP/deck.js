@@ -1,9 +1,22 @@
+let lastSound=-Infinity
+function interactionSound(kind){
+ const now=performance.now()
+ if(now-lastSound<(kind==='detent'?55:90))return
+ lastSound=now
+ if(window.Deck){Deck.feedback?.(kind==='detent');return}
+ const audio=new Audio(kind+'.wav')
+ audio.volume=kind==='detent'?.11:.09
+ audio.play().catch(()=>{})
+}
 // Motion model from fitness-deck. Bind a fresh controller each time the home view mounts.
 const trainingCards=[
  ['高位下拉','LAT PULLDOWN'],['坐姿划船','SEATED ROW'],['绳索面拉','FACE PULL'],
  ['龙门架夹胸','CABLE FLY'],['绳索下压','ROPE PUSHDOWN'],['拉索弯举','CABLE CURL'],['单臂侧平举','CABLE LATERAL RAISE']
 ]
-function photo(i){return '<span class="art tile'+i+'" style="--x:'+((i-1)%2*100)+'%;--y:'+Math.floor((i-1)/2)*50+'%"></span>'}
+// The two-column atlas follows trainingCards order. The eighth illustration is an alternate.
+function photo(i){
+ return `<span class="art tile${i}" style="--x:${i%2*100}%;--y:${Math.floor(i/2)*100/3}%"></span>`
+}
 let deckIndex=0,unmountDeck=()=>{}
 function deckMarkup(){
  return `<section class="deck" aria-label="训练卡"><div class="window"><div id="track">${trainingCards.map(([name,en],i)=>`<button class="photo" aria-label="${name}">${photo(i)}<span class="glass"><span><span class="eyebrow">${en}</span><strong>${name}</strong></span><span class="go">${icon("next",22)}</span></span></button>`).join('')}</div></div><div class="pager"><button aria-label="上一张" id="prev">${icon('back',17)}</button><output aria-live="polite" id="count"></output><button aria-label="下一张" id="next">${icon('next',17)}</button></div></section>`
@@ -28,7 +41,7 @@ function paint() {
     card.style.zIndex = String(100 - Math.round(Math.abs(d) * 50));
     card.style.transform = reduce.matches ? 'none' :
       `translate3d(${d * width * .91}px,${depth * 10}px,0) rotateY(${-d * 19}deg) rotateZ(${d * 2}deg) scale(${1 - depth * .14})`;
-    images[i].style.transform = reduce.matches ? 'none' : `translateX(${-d * 3}%) scale(1.095)`;
+    images[i].style.transform = reduce.matches ? 'none' : `translateX(${-d * 1.5}%) scale(1.035)`;
     card.style.setProperty('--sheen', String(Math.sin(depth * Math.PI) * .74));
     card.style.setProperty('--light-x', `${-d * 55}%`);
   });
@@ -61,6 +74,7 @@ function commit(delta, speed = 0) {
   target += delta;
   label(); settle(speed);
   deckIndex = wrap(target);
+  interactionSound('swipe')
   if (window.Deck) Deck.turn(delta, from, deckIndex);
 }
 function cancel() { if (drag) { drag = null; settle(); } }
@@ -101,7 +115,7 @@ cards.forEach((card,i)=>card.onclick=e=>{
  prep()
 })
 const keys=e=>{
- if($('.overlay'))return
+ if(e.defaultPrevented||e.target.closest?.('input,[role=slider]')||$('.overlay'))return
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();commit(e.key==='ArrowLeft'?-1:1)}
 }
 $('#prev').onclick=()=>commit(-1)

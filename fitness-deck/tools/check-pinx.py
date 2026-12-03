@@ -5,7 +5,7 @@ from zipfile import ZipFile
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
-with ZipFile(root / 'dist/PINX-1.2.apk') as apk, sync_playwright() as engine:
+with ZipFile(root / 'dist/PINX-1.3-rc3.apk') as apk, sync_playwright() as engine:
     browser = engine.chromium.launch()
     page = browser.new_page(viewport={'width': 390, 'height': 800}, is_mobile=True, has_touch=True)
     errors = []
@@ -33,7 +33,12 @@ with ZipFile(root / 'dist/PINX-1.2.apk') as apk, sync_playwright() as engine:
     assert page.locator('#app').get_attribute('data-page') == 'report'
     page.get_by_role('button', name='完成', exact=True).click()
     page.get_by_role('button', name='我的', exact=True).click()
-    page.get_by_label('训练记录时间').select_option('all')
+    page.get_by_role('button', name='筛选训练项目').click()
+    assert page.get_by_role('listbox').is_visible()
+    assert page.evaluate('pinxBack()') and page.get_by_role('listbox').count() == 0
+    page.get_by_role('button', name='训练记录时间').click()
+    page.get_by_role('option', name='全部时间').click()
+    assert '全部时间' in page.get_by_role('button', name='训练记录时间').inner_text()
     page.get_by_label('编辑资料').click()
     page.locator('#nickname').fill('PINX 测试')
     page.get_by_role('button', name='保存').click()
