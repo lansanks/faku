@@ -1,0 +1,6 @@
+.local-signing/
+__pycache__/
+*.idsig
+.gradle/
+build/
+local.properties

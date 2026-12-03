@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:">
+<title>训练卡</title><link rel="stylesheet" href="deck.css"></head>
+<body>
+<!-- 训练摄影是主体；纯黑画布；玻璃只用于卡片；翻页才发事件；连接状态与送达分开。 -->
+<main>
+  <section class="stage" aria-label="训练照片">
+    <div class="window"><div class="track" id="track">
+      <article><img src="lift.jpg" alt="双手握紧地面杠铃"><div class="caption"><h1>杠铃硬拉</h1><span>DEADLIFT</span></div></article>
+      <article><img src="rope.jpg" alt="两位训练者同时挥动战绳"><div class="caption"><h1>战绳训练</h1><span>BATTLE ROPES</span></div></article>
+      <article><img src="iron.jpg" alt="从背后看训练者将杠铃举过头顶"><div class="caption"><h1>杠铃上举</h1><span>OVERHEAD LIFT</span></div></article>
+    </div></div>
+    <nav aria-label="切换卡片"><button id="prev" aria-label="上一张"><i></i></button><output id="count" aria-live="polite">01 / 03</output><button id="next" aria-label="下一张"><i></i></button></nav>
+  </section>
+  <footer><div><strong id="state" role="status">未连接板子</strong><small id="detail">可离线浏览训练卡</small></div><button id="connect">连接板子</button></footer>
+</main><script src="deck.js"></script></body></html>
