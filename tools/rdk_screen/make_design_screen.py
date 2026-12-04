@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / 'innox-240-design'
 S = 3
 ORANGE = '#ff5b23'
-CURRENT = (51, 86, 189, 151)
-MODE = (99, 50, 141, 82)
+CURRENT = (44, 82, 196, 156)
+MODE = (96, 40, 144, 74)
 
 
 def font(n, condensed=False):
@@ -25,29 +25,24 @@ def face(target=None, current=None, mode=None, transparent=False):
         a = radians(i*5.4-135)
         return (120+r*sin(a))*S,(120-r*cos(a))*S
     if not transparent:
-        d.ellipse(box(2,2,236,236), fill='#101012', outline='#424246', width=S)
-        d.ellipse(box(40,40,160,160), fill='#0d0d0f', outline='#3d2e28', width=S)
-        d.text((120*S,166*S), 'kg', font=font(15), anchor='mm', fill='#aaaab1')
+        d.ellipse(box(0,0,240,240), fill='#0b0b0d')
+        d.ellipse(box(1,1,238,238), outline='#232327', width=S)
+        d.ellipse(box(28,28,184,184), fill='#0d0d0f', outline='#3d2e28', width=S)
+        d.text((120*S,176*S), 'kg', font=font(15), anchor='mm', fill='#aaaab1')
     if target is not None:
         for i in range(51):
             major = i%10 == 0
-            d.line((*pt(i,97),*pt(i,106 if major else 102)), fill=ORANGE if i <= target else '#59595e', width=(2 if major else 1)*S)
+            d.line((*pt(i,107),*pt(i,116 if major else 113)), fill=ORANGE if i <= target else '#59595e', width=(2 if major else 1)*S)
             if major:
-                d.text(pt(i,113), str(i//10), font=font(8), anchor='mm', fill='#ff713f' if i <= target else '#aaaab2')
-        # Draw all positions, restoring the previous marker on every update.
-        for i in range(51):
-            x,y = pt(i,88)
-            d.ellipse((x-S,y-S,x+S,y+S), fill='#211b1a')
-        x,y = pt(target,88)
-        d.ellipse((x-2*S,y-2*S,x+2*S,y+2*S), fill=ORANGE)
+                d.text(pt(i,100), str(i//10), font=font(9), anchor='mm', fill='#ff713f' if i <= target else '#aaaab2')
     if current is not None:
-        d.text((120*S,118*S), f'{current//10}.{current%10}', font=font(61,True), anchor='mm', fill='#f6f6f7')
+        d.text((120*S,118*S), f'{current//10}.{current%10}', font=font(66,True), anchor='mm', fill='#f6f6f7')
     if mode == 0:
-        for x,y,w,h in [(103,62,4,10),(109,58,5,18),(114,65,12,4),(126,58,5,18),(133,62,4,10)]:
+        for x,y,w,h in [(100,46,4,11),(106,41,5,20),(111,49,13,4),(124,41,5,20),(131,46,4,11)]:
             d.rounded_rectangle(box(x,y,w,h), radius=S, fill=ORANGE)
     if mode == 1:
-        for dy in (0,8):
-            d.polygon([((x+107)*S,(y+54+dy)*S) for x,y in [(1,9),(13,0),(25,9),(25,14),(13,5),(1,14)]], fill=ORANGE)
+        for dy in (0,9):
+            d.polygon([((x+101)*S,(y+38+dy)*S) for x,y in [(1,10),(14,0),(27,10),(27,15),(14,5),(1,15)]], fill=ORANGE)
     return im.resize((240,)*2, Image.Resampling.LANCZOS)
 
 

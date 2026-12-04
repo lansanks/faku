@@ -6,8 +6,8 @@ import make_design_screen as design
 
 OUT = design.ROOT / 'innox-240-design-compact'
 # Split into non-overlapping regions around the three independent visual fields.
-TILES = [(0,0,240,50), (0,50,99,82), (141,50,240,82),
-         (0,82,240,86), (0,86,51,151), (189,86,240,151), (0,151,240,240)]
+TILES = [(0,0,240,40), (0,40,96,74), (144,40,240,74),
+         (0,74,240,82), (0,82,44,156), (196,82,240,156), (0,156,240,240)]
 
 
 def generate():
