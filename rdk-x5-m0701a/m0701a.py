@@ -131,7 +131,7 @@ def serial_port(path):
         os.close(fd)
 
 
-def matching_reply(buffer, request, motor_id, codes, on_drive=None):
+def matching_reply(buffer, request, motor_id, codes, on_drive=None, *, on_status=None):
     while len(buffer) >= FRAME_SIZE:
         candidate = bytes(buffer[:FRAME_SIZE])
         if candidate == request:
@@ -139,16 +139,18 @@ def matching_reply(buffer, request, motor_id, codes, on_drive=None):
             del buffer[:FRAME_SIZE]
         elif candidate[0] == motor_id and candidate[1] in codes and crc8(candidate[:-1]) == candidate[-1]:
             return candidate
-        elif (on_drive is not None and candidate[0] == motor_id and candidate[1] == DRIVE
-              and crc8(candidate[:-1]) == candidate[-1]):
-            del buffer[:FRAME_SIZE]
-            on_drive(candidate)
         else:
-            del buffer[0]
+            observe = on_drive if candidate[1] == DRIVE else on_status if candidate[1] == STATUS else None
+            if (observe is not None and candidate[0] == motor_id
+                    and crc8(candidate[:-1]) == candidate[-1]):
+                del buffer[:FRAME_SIZE]
+                observe(candidate)
+            else:
+                del buffer[0]
     return None
 
 
-def exchange(fd, request, motor_id, codes, timeout=0.18, *, record=None, on_drive=None):
+def exchange(fd, request, motor_id, codes, timeout=0.18, *, record=None, on_drive=None, on_status=None):
     deadline = time.monotonic() + timeout
     termios.tcflush(fd, termios.TCIFLUSH)
     pending = memoryview(request)
@@ -177,7 +179,7 @@ def exchange(fd, request, motor_id, codes, timeout=0.18, *, record=None, on_driv
         incoming.extend(chunk)
         trace.extend(chunk)
         del trace[:-48]
-        reply = matching_reply(incoming, request, motor_id, codes, on_drive)
+        reply = matching_reply(incoming, request, motor_id, codes, on_drive, on_status=on_status)
         if reply is not None:
             if record:
                 record("匹配回包", hexstr(reply))

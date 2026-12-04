@@ -201,6 +201,7 @@ class ProfileAssist:
         self.cycles = []
         self.profile = None
         self.fraction = 0.
+        self.frame_relief = None
         self.near_stop_since = None
         self.latest = None
         self.event = "速度标定：等待第一个可确认换向；前 5 个完整收放不减阻"
@@ -212,9 +213,10 @@ class ProfileAssist:
 
     def feed(self, now, raw, rpm):
         """返回本帧未重算减阻的原因，仅供日志。"""
-        stroke = self.tracker.feed(now, raw, rpm)
-        self.latest = None
-        if self.tracker.valid_at != now:
+        t = self.tracker
+        stroke = t.feed(now, raw, rpm)
+        self.latest = self.frame_relief = None
+        if t.valid_at != now:
             self.first = None
             self.offset = None
             if 0 < len(self.cycles) < WARMUP:
@@ -223,7 +225,7 @@ class ProfileAssist:
             return self.hold("角度轨迹断段")
         if stroke is not None and len(self.cycles) < WARMUP:
             self.record(stroke)
-        t, p = self.tracker, self.profile
+        p = self.profile
         if p is None:
             return self.hold("尚未标定")
         if t.anchor is None:
@@ -254,7 +256,9 @@ class ProfileAssist:
                 return f"疑似换向，低速观察 {duration:.2f}/{TURN_WAIT:.2f} s"
         else:
             self.near_stop_since = None
-        self.fraction = relief_for(slowdown)
+        self.frame_relief = relief_for(slowdown)
+        # 整次助力只增加减阻；换向、下一周期和速度恢复都不清峰值。
+        self.fraction = max(self.fraction, self.frame_relief)
         return None
 
     def record(self, stroke):

@@ -44,6 +44,13 @@ def shortened_turn():
             yield now, raw, rpm
 
 
+def changing_pull():
+    """第一轮有快有慢，第二轮算得更少，第三轮再创新高，第四轮恢复正常速度。"""
+    scales = {13.35: 1/3, 13.40: .5, 13.45: .25, 15.25: 0., 15.30: .5, 17.45: .22}
+    for now, raw, rpm in trajectory([1.]*20):
+        yield now, raw, round(rpm * scales.get(round(now, 2), 1.))
+
+
 def at_resisting_middle():
     assist = ProfileAssist()
     for now, raw, rpm in trajectory([1.]*14):
@@ -108,6 +115,9 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(assist.fraction, 0.)
         assist.feed(now+.51, raw, 0)
         self.assertEqual(assist.fraction, .5)
+        assist.feed(now+.56, (raw-600) % TURN, -23)
+        self.assertLess(assist.frame_relief, .5)
+        self.assertEqual(assist.fraction, .5)
 
     def test_no_new_relief_at_ends_and_preserves_during_return(self):
         assist = ProfileAssist()
@@ -139,7 +149,64 @@ class ProfileTests(unittest.TestCase):
                     previous = assist.fraction
                     self.assertGreater(previous, 0.)
                 self.assertEqual(assist.fraction, previous)
-        self.assertEqual(assist.fraction, 0.)
+        self.assertEqual(assist.fraction, previous)
+
+    def test_relief_keeps_peak_across_multiple_cycles(self):
+        assist = ProfileAssist()
+        rows = {}
+        for now, raw, rpm in changing_pull():
+            held = assist.feed(now, raw, rpm)
+            rows[round(now, 2)] = (assist.fraction, assist.latest, held)
+
+        first = rows[13.35][0]
+        weaker = relief_for(rows[13.40][1].slowdown)
+        peak = rows[13.45][0]
+        self.assertGreater(weaker, 0.)
+        self.assertLess(weaker, first)
+        self.assertEqual(rows[13.40][0], first)
+        self.assertGreater(peak, first)
+        self.assertAlmostEqual(peak, relief_for(rows[13.45][1].slowdown))
+        self.assertEqual(relief_for(rows[13.50][1].slowdown), 0.)
+        self.assertEqual(rows[14.50][1].direction, 1)
+        self.assertIn("端点区", rows[15.20][2])
+        self.assertIn("疑似换向", rows[15.25][2])
+        self.assertIsNone(rows[15.30][2])
+        weaker_next = relief_for(rows[15.30][1].slowdown)
+        self.assertGreater(weaker_next, 0.)
+        self.assertLess(weaker_next, peak)
+        later_peak = rows[17.45][0]
+        self.assertGreater(later_peak, peak)
+        self.assertAlmostEqual(later_peak, relief_for(rows[17.45][1].slowdown))
+        self.assertEqual(relief_for(rows[19.50][1].slowdown), 0.)
+        for at, (applied, _, _) in rows.items():
+            if at >= 13.45:
+                with self.subTest(at=at):
+                    self.assertEqual(applied, peak if at < 17.45 else later_peak)
+
+    def test_gap_holds_peak_through_subsequent_confirmed_turns(self):
+        assist = ProfileAssist()
+        peak = None
+        for now, raw, rpm in changing_pull():
+            at = round(now, 2)
+            if 15.25 <= at <= 15.40:
+                continue
+            held = assist.feed(now, raw, rpm)
+            if at == 13.45:
+                peak = assist.fraction
+                self.assertGreater(peak, 0.)
+            if at == 15.20:
+                self.assertEqual(assist.tracker.direction, -1)
+                self.assertIsNotNone(assist.tracker.anchor)
+            if at == 15.45:
+                self.assertEqual(held, "角度轨迹断段")
+            if 15.20 <= at <= 17.25:
+                self.assertEqual(assist.fraction, peak)
+            if at == 17.25:
+                self.assertIsNone(held)
+                self.assertEqual(assist.frame_relief, 0.)
+                break
+        else:
+            self.fail("断段后没有得到新的完整换向")
 
     def test_angle_reversal_cancels_wait_even_if_rpm_reports_zero(self):
         assist, now, raw = at_resisting_middle()

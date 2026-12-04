@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "rdk-x5-m0701a"))
 import constant_torque as driver
 from test_constant_torque import Motor
 from test_m0701a import emulator
-from test_period_assist import shortened_turn, trajectory
+from test_period_assist import changing_pull, shortened_turn, trajectory
 
 
 class Mapping(unittest.TestCase):
@@ -96,15 +96,17 @@ class Mapping(unittest.TestCase):
 
         with patch.object(driver, "time", SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)), \
              patch.object(driver, "drive", side_effect=drive), \
-             patch.object(driver, "read_state", return_value=mode), \
-             patch.object(driver, "running_state", return_value=mode), \
+             patch.object(driver.ModeReader, "read", return_value=mode), \
              patch.object(driver, "send_zero", return_value=mode) as zero:
             driver.run(None, s.stopped, live_target=s.motor_target, on_encoder=s.encoder)
         reduced = [raw for relief, raw in raw_values if relief > .25]
         self.assertTrue(reduced)
         self.assertGreaterEqual(min(reduced), driver.raw_target(.012))
         self.assertLess(min(reduced), driver.raw_target(.018))
-        self.assertEqual(raw_values[-1], (0., driver.raw_target(.024)))
+        assisted_commands = [raw for relief, raw in raw_values if relief]
+        self.assertEqual(assisted_commands, sorted(assisted_commands, reverse=True))
+        self.assertGreater(raw_values[-1][0], .25)
+        self.assertEqual(raw_values[-1][1], min(reduced))
         self.assertEqual(zero.call_count, 2)
 
     def test_missing_encoder_stops_only_real_assist_and_zero_resets(self):
@@ -176,7 +178,35 @@ class Mapping(unittest.TestCase):
         held = next(line for line in logs[observing+1:] if "回程仅观察" in line)
         self.assertIn("沿用减阻 25.2%", held)
         self.assertIn("给定目标 0.018 / 设定 0.024 N·m", held)
-        self.assertIn("[请求恢复设定阻力]", "\n".join(logs[observing+1:]))
+        self.assertTrue(any("回程 → 阻力段" in line for line in logs[observing+1:]))
+        self.assertAlmostEqual(state.assist.fraction, .252, places=3)
+
+    def test_weaker_cycles_leave_motor_target_and_log_session_peak(self):
+        now = 0.
+        state = k.Knob(lambda: now)
+        state.sample(0)
+        state.sample(3)
+        state.click()
+        state.motor_target()
+        with patch.object(k, "REPORT_INTERVAL", 0):
+            rows = {}
+            for now, angle, rpm in changing_pull():
+                state.sample(3)
+                state.encoder(now, angle, rpm)
+                rows[round(now, 2)] = (state.motor_target(), "\n".join(state.trace.drain()))
+        self.assertLess(rows[13.35][0], .024)
+        self.assertEqual(rows[13.40][0], rows[13.35][0])
+        target = rows[13.45][0]
+        self.assertLess(target, rows[13.35][0])
+        self.assertEqual(rows[13.5][0], target)
+        self.assertIn("本帧计算减阻 0.0%，本次助力保持", rows[13.5][1])
+        self.assertIn(f"给定目标 {target:.3f} / 设定 0.024 N·m", rows[13.5][1])
+        self.assertIn("回程仅观察", rows[14.50][1])
+        self.assertEqual(rows[14.50][0], target)
+        self.assertEqual(rows[15.30][0], target)
+        self.assertIn("本次助力保持", rows[15.30][1])
+        self.assertLess(rows[17.45][0], target)
+        self.assertEqual(rows[19.50][0], rows[17.45][0])
 
     def test_trace_labels_encoder_gap_without_clearing_relief(self):
         now = 0.

@@ -17,6 +17,7 @@ import android.widget.ArrayAdapter;
 import java.util.*;
 import java.io.IOException;
 import java.io.File;
+import java.nio.ByteBuffer;
 import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -29,6 +30,19 @@ public final class MainActivity extends Activity {
     private static final UUID EVENT = UUID.fromString("af619002-fb80-42d2-b745-0ee457aa0410");
     private static final UUID MOTOR = UUID.fromString("af619003-fb80-42d2-b745-0ee457aa0410");
     private static final UUID PAIR_CHECK = UUID.fromString("af619004-fb80-42d2-b745-0ee457aa0410");
+    private static final UUID BENCH_STATE = UUID.fromString("af619005-fb80-42d2-b745-0ee457aa0410");
+    private static final UUID BENCH_CONTROL = UUID.fromString("af619006-fb80-42d2-b745-0ee457aa0410");
+    private static final UUID BENCH_MOTION = UUID.fromString("af619007-fb80-42d2-b745-0ee457aa0410");
+    private static final int BENCH_SET = 1, BENCH_RENEW = 2, BENCH_ZERO = 3, BENCH_RELEASE = 4;
+    private static final int MOTION_PERIOD_MS = 120, MOTION_GAP_MS = 55, MOTION_TIMEOUT_MS = 350;
+    private BluetoothGattCharacteristic benchState, benchControl;
+    private boolean benchView, benchReading, benchEnabled, benchPair, benchRelease, benchRefresh;
+    private BluetoothGattCharacteristic benchMotion;
+    private boolean motionView, motionReading, motionDiscard;
+    private byte[] snapshot, benchDraft, benchSending;
+    private String benchNote = "";
+    private long readAt, renewAt, motionAt, motionStarted;
+    private final Runnable benchTick = () -> send();
     private boolean checkingPair;
     private BluetoothGattCharacteristic motor;
     private byte[] session;
@@ -156,7 +170,7 @@ public final class MainActivity extends Activity {
             ui.post(() -> MainActivity.this.feedback(tick));
         }
         @JavascriptInterface public void preset(int tenths) { ui.post(() -> {
-            if(dead || gatt==null || event==null || session!=null || checkingPair ||
+            if(dead || gatt==null || event==null || benchState!=null || session!=null || checkingPair ||
                     tenths<0 || tenths>50 || queue.size()>=64) {
                 if(!dead) web.evaluateJavascript("window.presetRejected?.()",null);
                 return;
@@ -167,7 +181,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void motor(int op,int value) { ui.post(()->{
             if(dead) return;
             if(op==3) { stopMotor(); return; }
-            if(!foreground || value<0 || value>65) return;
+            if(!foreground || benchState!=null || value<0 || value>65) return;
             if(op==1) {
                 if(session!=null) return;
                 if(motor==null || writing || gatt==null) { motorState("idle","板端未开放调试或正在通信，请查看 SSH 终端后重试"); return; }
@@ -185,6 +199,43 @@ public final class MainActivity extends Activity {
                 session=new byte[8]; random.nextBytes(session); stopping=false;
             } else if(op!=2 || session==null || stopping || writing) return;
             motorWrite(op,value);
+        }); }
+        @JavascriptInterface public void benchWatch(boolean watch) { ui.post(() -> {
+            if(dead || benchState==null || benchView==watch) return;
+            benchView=watch;
+            if(watch) readAt=0;
+            else disarmBench();
+            send();
+        }); }
+        @JavascriptInterface public void motionWatch(boolean watch) { ui.post(() -> {
+            if(dead || benchMotion==null || motionView==watch) return;
+            motionView=watch;
+            if(watch) motionAt=0;
+            else motionDiscard=motionReading;
+            send();
+        }); }
+        @JavascriptInterface public void benchAuthorize() { ui.post(() -> {
+            if(dead) return;
+            if(!benchVisible() || !benchReady()) { benchReply("idle","尚未读到就绪的台架"); return; }
+            if(!checkingPair && !benchEnabled) { benchPair=true; send(); }
+        }); }
+        @JavascriptInterface public void benchAdjust(int step,long revision) { ui.post(() -> {
+            if(dead) return;
+            if(!benchVisible() || !benchReady() || !benchEnabled) {
+                benchReply("idle","请先启用手机调节"); return;
+            }
+            if(step<0 || step>50 || revision!=benchRevision() || benchDraft!=null || benchRefresh
+                    || benchSending!=null && benchSending[1]!=BENCH_RENEW) {
+                publishBench();
+                benchReply("idle","档位已变化或仍在同步，请按当前档位重试"); return;
+            }
+            benchDraft=benchPacket(BENCH_SET,step,revision); send();
+        }); }
+        @JavascriptInterface public void benchZero() { ui.post(() -> {
+            if(dead) return;
+            if(benchVisible() && benchReady() && benchEnabled) {
+                benchDraft=benchPacket(BENCH_ZERO,0,0); send();
+            } else benchReply("idle","台架未就绪，未能请求归零");
         }); }
         @JavascriptInterface public void connection() { ui.post(() -> {
             if (dead) return;
@@ -210,9 +261,104 @@ public final class MainActivity extends Activity {
         if(session!=null && !stopping) { stopping=true; motorWrite(3,0); }
     }
 
+    private boolean benchVisible() { return benchState!=null && benchView && foreground; }
+    private boolean motionVisible() { return benchMotion!=null && motionView && benchVisible(); }
+    private boolean benchReady() { return snapshot!=null && (snapshot[1]&1)!=0; }
+    private boolean benchOwned() { return snapshot!=null && (snapshot[1]&4)!=0; }
+    private long benchRevision() { return ByteBuffer.wrap(snapshot).getInt(6) & 0xffffffffL; }
+    private byte[] benchPacket(int op, int step, long revision) {
+        return ByteBuffer.allocate(7).put((byte)0x53).put((byte)op).put((byte)step).putInt((int)revision).array();
+    }
+    private void publishBench() {
+        if(dead || !benchVisible() || snapshot==null) return;
+        int given=ByteBuffer.wrap(snapshot).getShort(4)&0xffff;
+        web.evaluateJavascript("window.benchSnapshot?.("+snapshot[1]+","+snapshot[2]+","+
+                snapshot[3]+","+given+","+benchRevision()+")",null);
+    }
+    private void benchReply(String phase,String note) {
+        if(!dead) web.evaluateJavascript("window.benchReply?.("+benchEnabled+","+JSONObject.quote(phase)+","+
+                JSONObject.quote(note)+")",null);
+    }
+    private void disarmBench() {
+        // 丢弃尚未发出的旧调档；撤回仅由手机保持的给定，不修改旋钮的给定。
+        benchRelease |= benchEnabled;
+        benchEnabled=benchPair=benchRefresh=false;
+        snapshot=benchDraft=null;
+        benchReply("idle","");
+    }
+    private void readBench() {
+        benchReading=true;
+        readAt=SystemClock.elapsedRealtime()+150;
+        if(!gatt.readCharacteristic(benchState)) { reset("无法读取共享档位，请重新连接"); return; }
+        timer(2000,()->reset("读取共享档位超时，请重新连接"));
+    }
+    private void motionSample(int status, int segment, long at, int position, int rpm) {
+        if(motionVisible()) web.evaluateJavascript("window.motionSample?.("+status+","+segment+","+at+","+
+                position+","+rpm+")",null);
+    }
+    private void motionFailed(long now) {
+        motionAt=now+1000;
+        motionSample(4,0,0,0,0);
+    }
+    private boolean readMotion(long now) {
+        motionAt=now+MOTION_PERIOD_MS;
+        if(!gatt.readCharacteristic(benchMotion)) {
+            motionFailed(now); return false;
+        }
+        motionReading=true;
+        motionDiscard=false;
+        motionStarted=now;
+        // GATT 读无法取消；若占住唯一的请求通道，断开并让板端现有的断线/续租保护生效。
+        timer(MOTION_TIMEOUT_MS,()->reset("曲线读取超时，已断开蓝牙；请确认台架状态后重连"));
+        return true;
+    }
+    private void receivedMotion(byte[] data, int result) {
+        motionReading=false; clearTimer();
+        if(motionDiscard || !motionVisible()) return;
+        long now=SystemClock.elapsedRealtime();
+        if(result!=BluetoothGatt.GATT_SUCCESS || data==null || data.length!=14 || data[0]!=1 ||
+                data[1]<0 || data[1]>3) {
+            motionFailed(now); return;
+        }
+        ByteBuffer frame=ByteBuffer.wrap(data);
+        int status=data[1], segment=frame.getShort(2)&0xffff;
+        long at=frame.getInt(4)&0xffffffffL;
+        int position=frame.getInt(8), rpm=frame.getShort(12);
+        if(Math.abs(rpm)>330 || (status!=2 && (segment!=0 || at!=0 || position!=0 || rpm!=0))) {
+            motionFailed(now); return;
+        }
+        // 链路拥塞时给共享控制留出更多时间；一个读请求没结束就不再发下一次。
+        if(status!=2) motionAt=now+500;
+        else if(now-motionStarted>=MOTION_GAP_MS) motionAt=now+300;
+        motionSample(status,segment,at,position,rpm);
+    }
+    private void authorizeBench() {
+        benchPair=false;
+        BluetoothGattCharacteristic check=gatt.getService(SERVICE).getCharacteristic(PAIR_CHECK);
+        checkingPair=true;
+        if(check==null || !gatt.readCharacteristic(check)) {
+            checkingPair=false; benchReply("idle","无法发起安全配对，请检查板端版本后重连"); send(); return;
+        }
+        benchReply("pairing","首次绑定请在手机系统提示输入 SSH 终端的配对码。绑定不会改档。");
+        timer(120000,()->reset("安全配对超时；请重新连接"));
+    }
+    private void writeBench(byte[] packet) {
+        writing=true; benchSending=packet;
+        if(Build.VERSION.SDK_INT>=33) {
+            if(gatt.writeCharacteristic(benchControl,packet,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                    !=BluetoothStatusCodes.SUCCESS) { reset("共享控制未发送，请重新连接"); return; }
+        } else {
+            benchControl.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+            benchControl.setValue(packet);
+            if(!gatt.writeCharacteristic(benchControl)) { reset("共享控制未发送，请重新连接"); return; }
+        }
+        timer(2000,()->reset("共享控制未获应答，请检查台架与电源"));
+    }
+
     private void render() {
         if (!dead) web.evaluateJavascript("window.setLink && setLink(" + JSONObject.quote(status) + ","
-                + JSONObject.quote(detail) + "," + JSONObject.quote(action) + ")", null);
+                + JSONObject.quote(detail) + "," + JSONObject.quote(action) + "," + (benchState!=null) +
+                "," + (benchMotion!=null) + ")", null);
     }
     private void state(String s,String d,String a) { status=s; detail=d; action=a; render(); }
     private void clearTimer() { if (timeout != null) ui.removeCallbacks(timeout); timeout = null; }
@@ -300,19 +446,47 @@ public final class MainActivity extends Activity {
             BluetoothGattService svc=g.getService(SERVICE);
             event=svc==null?null:svc.getCharacteristic(EVENT);
             motor=svc==null?null:svc.getCharacteristic(MOTOR);
+            benchState=svc==null?null:svc.getCharacteristic(BENCH_STATE);
+            benchControl=svc==null?null:svc.getCharacteristic(BENCH_CONTROL);
             if(result!=0 || event==null || (event.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE)==0) {
                 reset("设备没有可写的训练卡服务"); return;
             }
+            if((benchState==null)!=(benchControl==null)) {
+                reset("共享台架服务不完整；请检查板端版本并重连"); return;
+            }
+            benchMotion=benchState==null?null:svc.getCharacteristic(BENCH_MOTION);
+            if(benchMotion!=null && (benchMotion.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ)==0)
+                benchMotion=null;
             clearTimer(); sequence=0;
-            state("已连接 FitDeck","现在滑动卡片，查看板端日志","断开");
+            state("已连接 FitDeck",benchState!=null?"首页刻度和调试页均与旋钮同步":
+                    "现在滑动卡片，查看板端日志","断开");
         }); }
-        @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,int result) { ui.post(()->{
-            if(g!=gatt || !checkingPair || !PAIR_CHECK.equals(c.getUuid())) return;
-            checkingPair=false; clearTimer();
-            motorState("idle",result==0 ? "安全连接已建立。核对台架和目标后，再点开始调试。" : "未完成安全配对，电机未启动；请检查 SSH 终端后重试");
-        }); }
+        @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,int result) {
+            if(Build.VERSION.SDK_INT<33) {
+                byte[] data=c.getValue();
+                received(g,c,data==null?null:data.clone(),result);
+            }
+        }
+        @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] data,int result) {
+            received(g,c,data,result);
+        }
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int result) { ui.post(()->{
-            if(g!=gatt || !writing || queue.isEmpty()) return;
+            if(g!=gatt || !writing) return;
+            if(BENCH_CONTROL.equals(c.getUuid()) && benchSending!=null) {
+                int op=benchSending[1];
+                writing=false; benchSending=null; clearTimer();
+                if(op==BENCH_SET || op==BENCH_ZERO) {
+                    benchRefresh=benchVisible();
+                    benchNote=result==0 ? (op==BENCH_ZERO?"已请求归零；请确认实际卸力":"") :
+                            "改档未确认，已回读板端。请检查旋钮是否刚改档、配对和 SSH 日志。";
+                    readAt=0;
+                } else if(result!=0 && op==BENCH_RENEW) {
+                    disarmBench();
+                    benchReply("idle","手机续租失败，请确认台架状态后重新启用");
+                }
+                send(); return;
+            }
+            if(queue.isEmpty()) return;
             byte[] packet=queue.element(); boolean control=packet[0]==0x44;
             if(!(control?MOTOR:EVENT).equals(c.getUuid())) return;
             if(control && result!=0) { reset("电机命令未确认，请检查配对、板端日志与电源"); return; }
@@ -325,12 +499,77 @@ public final class MainActivity extends Activity {
                 // 1.5 板端不识别 kg 预设；不因此断开翻页或台架调试。
                 web.evaluateJavascript(result==0 ? "window.presetAck?.("+packet[2]+")" : "window.presetRejected?.()",null);
             } else state("已连接 FitDeck","板端已收到 · 第 "+(packet[3]+1)+" 张","断开");
-            if(!queue.isEmpty()) send();
+            send();
         }); }
     };
+    private void received(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] data,int result) { ui.post(()->{
+        if(g!=gatt) return;
+        if(motionReading && BENCH_MOTION.equals(c.getUuid())) {
+            receivedMotion(data,result); send(); return;
+        }
+        if(checkingPair && PAIR_CHECK.equals(c.getUuid())) {
+            checkingPair=false; clearTimer();
+            if(benchState!=null) {
+                benchEnabled=result==BluetoothGatt.GATT_SUCCESS && benchVisible() && benchReady();
+                benchReply("idle",result!=0?"未完成绑定；请核对配对码及板端绑定记录。":
+                        benchEnabled?"":"绑定已完成；返回首页或调试页后再启用手机调节。");
+            } else motorState("idle",result==0 ? "安全连接已建立。核对台架和目标后，再点开始调试。" :
+                    "未完成安全配对，电机未启动；请检查 SSH 终端后重试");
+            send(); return;
+        }
+        if(!benchReading || !BENCH_STATE.equals(c.getUuid())) return;
+        benchReading=false; clearTimer();
+        if(result!=0 || data==null || data.length!=10 || data[0]!=1 || (data[1]&~7)!=0 ||
+                data[2]<0 || data[2]>1 || data[3]<0 || data[3]>50 ||
+                (ByteBuffer.wrap(data).getShort(4)&0xffff)>8*data[3]) {
+            reset("收到无效的共享档位，未继续手机控制"); return;
+        }
+        if(benchVisible()) {
+            boolean changed=!Arrays.equals(snapshot,data);
+            snapshot=data;
+            if(!benchReady()) {
+                benchEnabled=false; benchDraft=null;
+            }
+            if(changed || benchRefresh) publishBench();
+            if(benchRefresh || !benchReady() && changed) {
+                benchRefresh=false; benchReply("idle",benchReady()?benchNote:"");
+            }
+        }
+        send();
+    }); }
     private void send() {
-        writing=true;
+        ui.removeCallbacks(benchTick);
+        if(dead || gatt==null || event==null || writing || benchReading || checkingPair || motionReading) return;
         try {
+            long wakeAt=Long.MAX_VALUE;
+            if(benchRelease) {
+                benchRelease=false; writeBench(benchPacket(BENCH_RELEASE,0,0)); return;
+            }
+            if(benchVisible()) {
+                long now=SystemClock.elapsedRealtime();
+                if(benchPair) { authorizeBench(); return; }
+                if(benchDraft!=null) {
+                    byte[] draft=benchDraft; benchDraft=null; writeBench(draft); return;
+                }
+                if(benchRefresh) { readBench(); return; }
+                boolean renew=benchEnabled && benchOwned();
+                if(renew && now>=renewAt) {
+                    renewAt=now+250; writeBench(benchPacket(BENCH_RENEW,0,benchRevision())); return;
+                }
+                if(now>=readAt) { readBench(); return; }
+                wakeAt=renew?Math.min(readAt,renewAt):readAt;
+            }
+            if(queue.isEmpty()) {
+                long now=SystemClock.elapsedRealtime();
+                // 调档、归零、配对、续租、档位回读和翻页全部优先于曲线。
+                if(motionVisible() && wakeAt-Math.max(now,motionAt)>=MOTION_GAP_MS) {
+                    if(now>=motionAt && readMotion(now)) return;
+                    wakeAt=Math.min(wakeAt,motionAt);
+                }
+                if(wakeAt!=Long.MAX_VALUE) ui.postDelayed(benchTick,Math.max(0,wakeAt-now));
+                return;
+            }
+            writing=true;
             boolean control=queue.element()[0]==0x44;
             BluetoothGattCharacteristic ch=control?motor:event;
             ch.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
@@ -342,6 +581,12 @@ public final class MainActivity extends Activity {
     private void reset(String msg) {
         if(session!=null) motorState("idle","通信中断，未确认卸力；必要时立即硬断电");
         session=null; stopping=false; checkingPair=false; motor=null;
+        ui.removeCallbacks(benchTick);
+        benchState=benchControl=null;
+        benchMotion=null;
+        motionView=motionReading=motionDiscard=false;
+        benchEnabled=benchPair=benchRelease=benchReading=benchView=benchRefresh=false;
+        snapshot=benchDraft=benchSending=null;
         stopScan(); BluetoothGatt old=gatt; gatt=null; event=null; queue.clear(); writing=false;
         if (old!=null) {
             try { old.disconnect(); } catch(RuntimeException ignored) {}
@@ -354,9 +599,9 @@ public final class MainActivity extends Activity {
             if (!dead && !"true".equals(value)) super.onBackPressed();
         });
     }
-    @Override public void onResume() { super.onResume(); foreground=true; }
+    @Override public void onResume() { super.onResume(); foreground=true; readAt=0; send(); }
     @Override public void onPause() {
-        foreground=false; stopMotor(); super.onPause();
+        foreground=false; motionDiscard=motionReading; disarmBench(); send(); stopMotor(); super.onPause();
     }
     @Override public void onDestroy() {
         dead=true; reset(""); ui.removeCallbacksAndMessages(null);

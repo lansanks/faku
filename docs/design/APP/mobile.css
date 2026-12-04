@@ -76,6 +76,8 @@ header .pair{font-weight:500;letter-spacing:.02em;padding:8px 13px;gap:6px;backg
 .torque-track{position:relative;height:48px}
 .torque-track canvas,.torque-track input{position:absolute;inset:0;width:100%;height:100%;margin:0}
 .torque-track input{appearance:none;-webkit-appearance:none;background:transparent;opacity:0;cursor:ew-resize;touch-action:none}
+.torque-track input:disabled{cursor:default}
+.torque-track:has(input:disabled) canvas{opacity:.55}
 .torque-track input::-webkit-slider-thumb{-webkit-appearance:none;width:4px;height:48px}
 .torque-track input::-moz-range-thumb{width:4px;height:48px}
 .torque-track:focus-within{outline:1px solid #ff8b52;outline-offset:2px;border-radius:4px}
@@ -83,5 +85,27 @@ header .pair{font-weight:500;letter-spacing:.02em;padding:8px 13px;gap:6px;backg
 .debug-entry{margin-top:8px}.debug-entry small{display:flex;align-items:center;gap:6px}
 #debug-start:not(:disabled){background:#ff782f;color:#120b06}
 #debug-stop:not(:disabled){background:#ae302b;color:white}
+.debug-stats .line{border-bottom:1px solid var(--line)}
+.motion{margin-block:18px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.motion .section{margin:0 0 3px;flex-wrap:wrap;gap:3px 10px}
+#motion-status{margin:0 0 10px}
+.motion-plot+.motion-plot{margin-top:10px}
+.motion-plot h3{margin:0;font-size:15px;font-weight:650}
+.motion-reading{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
+.motion-reading b{color:#f6f6f4;font-size:17px}
+.motion-grid{fill:none;stroke:#38383c;stroke-dasharray:3 4}
+.motion-trace{fill:none;stroke:var(--o);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.motion-dot{fill:var(--o);visibility:hidden}
+.motion-plot[data-live=true] .motion-dot{visibility:visible}
+.motion-plot[data-live=false] .motion-trace{opacity:.45}
+@media(max-height:700px){
+  [data-page=debug] main>.section{margin-block:7px 5px}
+  [data-page=debug] main h1{font-size:24px}
+  .debug-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .debug-stats .line{align-items:flex-start;flex-direction:column;gap:3px;padding-block:6px}
+  .debug-stats .line span{font-size:13px}
+  .debug-safety,#debug-state{margin-top:4px}
+  .motion{margin-top:12px}
+}
 .torque-ends{display:flex;justify-content:space-between;color:#aaa;font-size:11px;font-variant-numeric:tabular-nums;margin-top:2px}
 @media(max-height:540px){.torque{padding-block:4px}.torque-reading b{font-size:18px}}

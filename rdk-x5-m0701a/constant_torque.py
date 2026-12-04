@@ -20,6 +20,8 @@ NM_PER_AMP = 0.65
 RAW_PER_AMP = 32767 / 8
 MAX_AMPS = 1.0
 MAX_NM = NM_PER_AMP * MAX_AMPS
+MODE_CHECK_PERIOD = .25
+MODE_REPLY_TIMEOUT = .18
 
 
 def raw_target(nm):
@@ -27,11 +29,6 @@ def raw_target(nm):
         raise ValueError(f"--torque-nm 必须是 0 至 {MAX_NM:g} 之间的有限数值（N·m）")
     # 边界处向下取整，避免最大给定因量化而超过 1 A。
     return min(round(nm / NM_PER_AMP * RAW_PER_AMP), int(MAX_AMPS * RAW_PER_AMP))
-
-
-def read_state(fd, record=None):
-    # 仅单电机总线使用；C8 查询的应答含实际模式，按 ID 过滤应答。
-    return m.exchange(fd, m.frame(m.LEGACY_HEADER, m.STATUS), ID, m.MODES, record=record)
 
 
 def guard(reply, record=None):
@@ -44,25 +41,57 @@ def guard(reply, record=None):
         raise m.MotorError(f"反馈电流 {amps:+.5f} A，绝对值超过 1 A")
 
 
-def running_state(fd, stopping, record):
-    # 仅用于已确认电流环且已发送非零给定后的复查。驱动反馈不证明模式。
-    request = m.frame(m.LEGACY_HEADER, m.STATUS)
-    # 正常模式帧可能和迟到的驱动帧一起到达。先等到查询窗口结束，
-    # 不提前返回旧驱动帧、丢弃同批到达的模式帧。
-    unexpected = []
+class ModeReader:
+    """确认当前模式；迟到的驱动帧或无模式的状态帧只用于判断链路和故障。"""
+    def __init__(self, fd, stopping, record):
+        self.fd, self.stopping, self.record = fd, stopping, record
+        self.preferred = m.LEGACY_HEADER
 
-    def observe(reply):
-        guard(reply, record)
-        unexpected.append(reply)
+    def read(self, *, startup=False):
+        if self.stopping():
+            return None
+        other_feedback = set()
 
-    try:
-        return m.exchange(fd, request, ID, m.MODES, record=record, on_drive=observe)
-    except m.ReplyTimeout:
-        if not unexpected or stopping():
-            raise
-    if record:
-        record("模式补查", "只收到驱动反馈，保持原给定，不加力、不发零，立即只读复查一次")
-    return m.exchange(fd, request, ID, m.MODES, record=record, on_drive=lambda r: guard(r, record))
+        def observe(reply):
+            guard(reply, self.record)
+            other_feedback.add(reply[1])
+
+        def query(address, timeout):
+            reply = m.exchange(self.fd, m.frame(address, m.STATUS), ID, m.MODES, timeout,
+                               record=self.record, on_drive=observe, on_status=observe)
+            # 下次先用能返回实际模式的查询格式，不反复等待不适配的格式超时。
+            self.preferred = address
+            return reply
+
+        first_addr = self.preferred
+        try:
+            return query(first_addr, MODE_REPLY_TIMEOUT)
+        except m.ReplyTimeout as exc:
+            if self.stopping():
+                return None
+            # 启动尚无非零给定，可只读重查。运行中完全没有有效反馈，仍按失联停止。
+            if not (startup or other_feedback):
+                raise
+            errors = [str(exc)]
+
+        if self.record:
+            detail = "、".join(f"0x{code:02X}" for code in sorted(other_feedback))
+            self.record("模式补查", f"{'仅收到 '+detail if detail else '启动查询无有效回包'}，"
+                        "未确认模式，暂不发驱动指令；补查两种地址")
+        other_addr = ID if first_addr == m.LEGACY_HEADER else m.LEGACY_HEADER
+        # 共用原有 180 ms 补查预算；仍未确认实际模式就退出，不凭 0x64 继续发力。
+        for address in (other_addr, first_addr):
+            if self.stopping():
+                return None
+            try:
+                reply = query(address, MODE_REPLY_TIMEOUT / 2)
+            except m.ReplyTimeout as exc:
+                errors.append(str(exc))
+            else:
+                if self.record:
+                    self.record("模式补查结果", f"{address:02X} 74 确认是{m.MODES[reply[1]]}")
+                return reply
+        raise m.ReplyTimeout("补查仍未确认电机模式：" + "；".join(errors))
 
 
 def drive(fd, value, modes=(m.DRIVE, CURRENT), record=None):
@@ -85,10 +114,13 @@ def send_zero(fd, record=None):
     raise m.MotorError(f"零指令未获有效应答，请立即切断电机独立电源！{last}")
 
 
-def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None, on_encoder=None):
+def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None, on_encoder=None, on_ready=None):
     target = raw_target(torque_nm)
     step = max(1, min(target, raw_target(DEFAULT_NM)) // 20)
-    initial = read_state(fd, record)
+    mode = ModeReader(fd, stopping, record)
+    initial = mode.read(startup=True)
+    if initial is None:
+        return
     if initial[1] not in (m.SPEED_MODE, CURRENT):
         raise m.MotorError("未知或不支持的启动模式，不发送驱动指令")
     try:
@@ -107,19 +139,25 @@ def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None, on
                     m.check_fault(ack)
                 except m.ReplyTimeout:
                     pass
-        r = read_state(fd, record)
+        r = mode.read(startup=True)
+        if r is None:
+            return
         guard(r, record)
         if r[1] != CURRENT:
             raise m.MotorError("未确认电流环；不输出转矩")
+        if on_ready is not None and not stopping():
+            on_ready()  # 先收到零指令应答并确认电流环，再接受实时设定。
         value = 0
-        next_check = time.monotonic()
+        next_check = time.monotonic() + MODE_CHECK_PERIOD  # 刚确认过，不在第一帧驱动前重复查询。
         while not stopping():
             if time.monotonic() >= next_check:
-                r = running_state(fd, stopping, record) if value else read_state(fd, record)
+                r = mode.read()
+                if r is None:
+                    break
                 guard(r, record)
                 if r[1] != CURRENT:
                     raise m.MotorError("电机退出电流环")
-                next_check = time.monotonic() + 0.25
+                next_check = time.monotonic() + MODE_CHECK_PERIOD
             if stopping():
                 break
             if live_target is not None:

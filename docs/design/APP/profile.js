@@ -35,7 +35,7 @@ function home(id='home'){
  page=origin=id
  let mine=id==='me'
  screen(mine?`<button class="person row" onclick="edit()" aria-label="编辑资料">${avatar(profile.avatar)}<span class="grow"><strong id="username"></strong><small>${paired?`已匹配 · ${deviceName}（模拟）`:'未匹配 · 记录仅保存在本机'}</small></span>${icon('next',18)}</button>`+overview()+'<div id="trend"></div>'+section('训练记录',periodMenu())+'<div id="history"></div>':`<div class="row headline"><h1>运动</h1></div>`+deckMarkup()+presetPanel()+weekly()+section('最近训练',`<button class="link" onclick="home('me')">全部记录 ${icon('next',15)}</button>`)+record(records[0],0))
- if(!mine){previewStep=savedStep;mountDeck();return}
+ if(!mine){mountDeck();return}
  $('#username').textContent=profile.name;trend()
 }
 let historyPeriod='month'

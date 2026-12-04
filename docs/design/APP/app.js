@@ -27,7 +27,9 @@ const metrics=items=>'<div class="metrics">'+items.map(([l,v,u])=>`<div><small>$
 const section=(s,right='')=>`<div class="row section"><h2>${s}</h2>${right}</div>`
 const device=()=>`<button class="pair" onclick="pair()"><span class="orange">${icon('bt',18)}</span>${paired?deviceName+' · 模拟':'匹配设备'}</button>`
 function screen(body,foot='',title='',back=''){
+ const previousPage=app.dataset.page;
  if(app.dataset.page==='debug' && page!=='debug')stopDebug();
+ if(app.dataset.page==='home')cancelRulerDrag();
  unmountTorque();unmountDeck();clearInterval(timer)
  document.title='PINX · '+(title||(page==='me'?'我的':'运动'))
  app.dataset.page=page;app.innerHTML=`<header>${title?`<button aria-label="返回" onclick="${back}">${icon('back')}</button><strong>${title}</strong>${symbol}`:logo+device()}</header><main>${body}</main>${foot?'<footer>'+foot+'</footer>':`<nav>${[['home','sport','运动'],['me','me','我的']].map(([id,i,label])=>`<button class="${page===id?'active':''}" onclick="home('${id}')">${icon(i,24)}${label}</button>`).join('')}</nav>`}`
@@ -37,6 +39,7 @@ function screen(body,foot='',title='',back=''){
  }
  if(window.pinxSync)window.pinxSync()
  else if(page==='home')syncStatus()
+ if(previousPage==='debug'&&page!=='debug')syncTorque=null;
 }
 function modal(title,body,ok,action,cancel='取消'){
  closeModal()
