@@ -17,7 +17,7 @@ def font(n, condensed=False):
 
 
 def face(target=None, current=None, mode=None, transparent=False):
-    im = Image.new('RGBA', (240*S,)*2, (0,0,0,0) if transparent else '#080808')
+    im = Image.new('RGBA', (240*S,)*2, (0,0,0,0) if transparent else '#000000')
     d = ImageDraw.Draw(im)
     def box(x,y,w,h):
         return tuple(round(v*S) for v in (x,y,x+w,y+h))
@@ -25,8 +25,8 @@ def face(target=None, current=None, mode=None, transparent=False):
         a = radians(i*5.4-135)
         return (120+r*sin(a))*S,(120-r*cos(a))*S
     if not transparent:
-        d.ellipse(box(0,0,240,240), fill='#0b0b0d')
-        d.ellipse(box(1,1,238,238), outline='#232327', width=S)
+        d.ellipse(box(0,0,240,240), fill='#000000')
+        d.ellipse(box(1,1,238,238), outline='#141416', width=S)
         d.ellipse(box(28,28,184,184), fill='#0d0d0f', outline='#3d2e28', width=S)
         d.text((120*S,176*S), 'kg', font=font(15), anchor='mm', fill='#aaaab1')
     if target is not None:
