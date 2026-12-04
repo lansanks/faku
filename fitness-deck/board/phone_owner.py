@@ -5,8 +5,8 @@ from pathlib import Path
 
 
 class PhoneOwner:
-    def __init__(self, filename):
-        self.file = Path(filename)
+    def __init__(self, filename=None):
+        self.file = Path(filename) if filename is not None else Path.home() / ".config/pinx/motor-phone"
         self.candidates = {}
         try:
             self.address = self.normal(self.file.read_text().strip())

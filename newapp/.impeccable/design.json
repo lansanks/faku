@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-04T03:37:20Z",
+  "title": "Design System: Cadence",
+  "extensions": {
+    "colorMeta": {
+      "accent": { "role": "primary", "displayName": "荧光黄绿", "canonical": "#e6ff56", "tonalRamp": ["oklch(15% .20 118)", "oklch(26% .20 118)", "oklch(38% .20 118)", "oklch(49% .20 118)", "oklch(61% .20 118)", "oklch(72% .20 118)", "oklch(84% .20 118)", "oklch(95% .20 118)"] },
+      "accent-hover": { "role": "primary", "displayName": "浅荧光黄绿", "canonical": "#f1ff9d", "tonalRamp": ["oklch(15% .12 115)", "oklch(26% .12 115)", "oklch(38% .12 115)", "oklch(49% .12 115)", "oklch(61% .12 115)", "oklch(72% .12 115)", "oklch(84% .12 115)", "oklch(95% .12 115)"] },
+      "paper": { "role": "neutral", "displayName": "纸面灰", "canonical": "#efefed", "tonalRamp": ["oklch(15% .003 105)", "oklch(26% .003 105)", "oklch(38% .003 105)", "oklch(49% .003 105)", "oklch(61% .003 105)", "oklch(72% .003 105)", "oklch(84% .003 105)", "oklch(95% .003 105)"] },
+      "screen": { "role": "neutral", "displayName": "石灰灰", "canonical": "#e1e2df", "tonalRamp": ["oklch(15% .004 125)", "oklch(26% .004 125)", "oklch(38% .004 125)", "oklch(49% .004 125)", "oklch(61% .004 125)", "oklch(72% .004 125)", "oklch(84% .004 125)", "oklch(95% .004 125)"] },
+      "ink": { "role": "neutral", "displayName": "墨黑", "canonical": "#151613", "tonalRamp": ["oklch(15% .006 126)", "oklch(26% .006 126)", "oklch(38% .006 126)", "oklch(49% .006 126)", "oklch(61% .006 126)", "oklch(72% .006 126)", "oklch(84% .006 126)", "oklch(95% .006 126)"] },
+      "muted": { "role": "neutral", "displayName": "次文字灰", "canonical": "#52554d", "tonalRamp": ["oklch(15% .014 126)", "oklch(26% .014 126)", "oklch(38% .014 126)", "oklch(49% .014 126)", "oklch(61% .014 126)", "oklch(72% .014 126)", "oklch(84% .014 126)", "oklch(95% .014 126)"] },
+      "coal": { "role": "neutral", "displayName": "煤黑", "canonical": "#232421", "tonalRamp": ["oklch(15% .005 125)", "oklch(26% .005 125)", "oklch(38% .005 125)", "oklch(49% .005 125)", "oklch(61% .005 125)", "oklch(72% .005 125)", "oklch(84% .005 125)", "oklch(95% .005 125)"] },
+      "white": { "role": "neutral", "displayName": "近白", "canonical": "#fcfdf9", "tonalRamp": ["oklch(15% .005 120)", "oklch(26% .005 120)", "oklch(38% .005 120)", "oklch(49% .005 120)", "oklch(61% .005 120)", "oklch(72% .005 120)", "oklch(84% .005 120)", "oklch(95% .005 120)"] },
+      "photo-text": { "role": "neutral", "displayName": "照片白", "canonical": "#ffffff", "tonalRamp": ["oklch(15% 0 0)", "oklch(26% 0 0)", "oklch(38% 0 0)", "oklch(49% 0 0)", "oklch(61% 0 0)", "oklch(72% 0 0)", "oklch(84% 0 0)", "oklch(95% 0 0)"] },
+      "readout-muted": { "role": "neutral", "displayName": "暖灰白", "canonical": "#f0f1e9", "tonalRamp": ["oklch(15% .010 113)", "oklch(26% .010 113)", "oklch(38% .010 113)", "oklch(49% .010 113)", "oklch(61% .010 113)", "oklch(72% .010 113)", "oklch(84% .010 113)", "oklch(95% .010 113)"] },
+      "focus-dark": { "role": "neutral", "displayName": "深橄榄", "canonical": "#303b0b", "tonalRamp": ["oklch(15% .070 120)", "oklch(26% .070 120)", "oklch(38% .070 120)", "oklch(49% .070 120)", "oklch(61% .070 120)", "oklch(72% .070 120)", "oklch(84% .070 120)", "oklch(95% .070 120)"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "器材标题", "purpose": "低字重、三行错位。" },
+      "headline": { "displayName": "页面标题", "purpose": "挑战和训练活动标题。" },
+      "title": { "displayName": "课程名", "purpose": "照片底部的磨砂字幕。" },
+      "label": { "displayName": "筛选和徽标", "purpose": "较实的字重，保持短标签可扫读。" }
+    },
+    "shadows": [
+      { "name": "device", "value": "0 22px 31px -10px #25271e43, 0 3px 9px #262a1f1c", "purpose": "桌面手机壳的柔和托影。" },
+      { "name": "guide-info", "value": "0 12px 26px #25291a32", "purpose": "使提示面板离开器材照片。" },
+      { "name": "dock", "value": "0 9px 16px #1d211b37", "purpose": "将底栏与可滚动卡片分开。" }
+    ],
+    "motion": [
+      { "name": "control-ease", "value": "cubic-bezier(.2, .7, .2, 1)", "purpose": "圆键按下反馈。" },
+      { "name": "control-duration", "value": ".18s", "purpose": "颜色和按下缩放。" },
+      { "name": "timer-progress", "value": ".24s linear", "purpose": "当前阶段的圆弧随时间变化。" }
+    ],
+    "breakpoints": [
+      { "name": "single-device", "value": "max-width: 800px" },
+      { "name": "compact-timer", "value": "max-height: 675px and max-width: 800px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "黄绿主按钮",
+      "kind": "button",
+      "refersTo": "button-accent",
+      "description": "短文字和箭头承载完成后的主要行动。",
+      "html": "<button class=\"ds-accent\">View activity <svg viewBox=\"0 0 24 24\" width=\"17\" height=\"17\" fill=\"none\" aria-hidden=\"true\"><path d=\"M6.5 17.5 17 7m-8 0h8v8\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button>",
+      "css": ".ds-accent{display:inline-flex;align-items:center;gap:8px;min-height:44px;border:0;border-radius:999px;padding:8px 19px;background:var(--accent,#e6ff56);color:var(--ink,#151613);font:550 15px Outfit,sans-serif;cursor:pointer}.ds-accent:hover{background:#f1ff9d}.ds-accent:focus-visible{outline:2px solid var(--focus-dark,#303b0b);outline-offset:-4px}.ds-accent:active{transform:scale(.97)}"
+    },
+    {
+      "name": "播放圆键",
+      "kind": "button",
+      "refersTo": "ride-play",
+      "description": "近白圆面上显示播放或暂停，置于深色控制条。",
+      "html": "<button class=\"ds-play\" aria-label=\"Start timer\"><svg viewBox=\"0 0 24 24\" width=\"23\" height=\"23\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M9 5.6c-.8-.5-1.8.1-1.8 1v10.8c0 .9 1 1.5 1.8 1l8.4-5.4a1.2 1.2 0 0 0 0-2Z\"/></svg></button>",
+      "css": ".ds-play{width:48px;height:48px;display:grid;place-items:center;border:0;border-radius:999px;background:var(--white,#fcfdf9);color:#21241e;cursor:pointer}.ds-play:hover{background:#e8ecdf}.ds-play:focus-visible{outline:2px solid var(--focus-dark,#303b0b);outline-offset:-4px}.ds-play:active{transform:scale(.94)}"
+    },
+    {
+      "name": "课程筛选",
+      "kind": "chip",
+      "refersTo": "filter-chip",
+      "description": "低彩灰面承担未选中状态，近白承担当选状态。",
+      "html": "<button class=\"ds-filter\" aria-pressed=\"true\">All</button> <button class=\"ds-filter\" aria-pressed=\"false\">Beginner</button>",
+      "css": ".ds-filter{min-height:44px;border:0;border-radius:999px;padding:0 18px;background:#d5d7d2;color:var(--ink,#151613);font:480 14px Outfit,sans-serif;cursor:pointer}.ds-filter[aria-pressed=true]{background:var(--white,#fcfdf9)}.ds-filter:hover:not([aria-pressed=true]){background:#d1d5ca}.ds-filter:focus-visible{outline:2px solid var(--focus-dark,#303b0b);outline-offset:3px}.ds-filter:active{transform:scale(.96)}"
+    },
+    {
+      "name": "悬浮底栏",
+      "kind": "nav",
+      "refersTo": "app-dock",
+      "description": "深色长胶囊和黄绿当前项；所有图标使用相同线宽。",
+      "html": "<nav class=\"ds-dock\" aria-label=\"App navigation\"><button aria-label=\"Bike setup\"><svg viewBox=\"0 0 24 24\"><path d=\"m4 10 8-6 8 6v9h-5v-5H9v5H4Z\"/></svg></button><button aria-label=\"Challenges\" aria-current=\"page\"><svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"13.5\" r=\"7.4\"/><path d=\"M9.5 3h5M12 10v4\"/></svg></button><button aria-label=\"Training timer\"><svg viewBox=\"0 0 24 24\"><path d=\"m5 8 3-3 3 3-3 3zM13 16l3-3 3 3-3 3zM16 7l-8 10\"/></svg></button><button aria-label=\"Activity\"><svg viewBox=\"0 0 24 24\"><path d=\"M4 4v16h16M7 15l4-5 3 3 5-6\"/></svg></button></nav>",
+      "css": ".ds-dock{display:inline-flex;gap:2px;padding:3px;background:#20211ef5;border-radius:999px;box-shadow:0 9px 16px #1d211b37}.ds-dock button{display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:999px;background:none;color:#fcfdf9;cursor:pointer}.ds-dock svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.ds-dock [aria-current]{background:var(--accent,#e6ff56);color:var(--ink,#151613)}.ds-dock button:hover:not([aria-current]){background:#ffffff23}.ds-dock button:focus-visible{outline:2px solid var(--accent,#e6ff56);outline-offset:-3px}.ds-dock [aria-current]:focus-visible{outline-color:var(--focus-dark,#303b0b)}.ds-dock button:active{transform:scale(.94)}"
+    },
+    {
+      "name": "课程照片卡",
+      "kind": "card",
+      "refersTo": "course-card",
+      "description": "可点击整张照片卡，黄绿圆箭头标出入口。",
+      "html": "<button class=\"ds-card\"><span class=\"ds-caption\"><span><small>24 intervals</small><strong>Climbs</strong></span><span class=\"ds-go\" aria-hidden=\"true\"><svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"M6.5 17.5 17 7m-8 0h8v8\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></span></span></button>",
+      "css": ".ds-card{position:relative;overflow:hidden;text-align:left;width:208px;height:174px;border:0;border-radius:20px;background:#615f55 url('./assets/climbs.webp') center top/cover;color:#fff;cursor:pointer}.ds-caption{position:absolute;inset:auto 0 0;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 9px 7px 14px;background:linear-gradient(103deg,#272821a8,#41413041);backdrop-filter:blur(13px);font-family:Outfit,sans-serif}.ds-caption small,.ds-caption strong{display:block}.ds-caption strong{font-size:25px;font-weight:430}.ds-go{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--accent,#e6ff56);color:#252b0e;transition:transform .18s}.ds-card:hover .ds-go{transform:scale(1.06)}.ds-card:focus-visible{outline:2px solid var(--accent,#e6ff56);outline-offset:-4px}.ds-card:active .ds-go{transform:scale(.92)}"
+    },
+    {
+      "name": "段落倒计时",
+      "kind": "custom",
+      "refersTo": "timer-readout",
+      "description": "剩余时间居中，等宽数字与黄绿圆弧一同表达当前阶段。",
+      "html": "<div class=\"ds-timer\"><svg width=\"130\" height=\"130\" viewBox=\"0 0 168 168\" aria-hidden=\"true\"><circle cx=\"84\" cy=\"84\" r=\"74\" stroke=\"#ecefdb28\"/><circle cx=\"84\" cy=\"84\" r=\"74\" pathLength=\"100\" stroke=\"#e6ff56\" stroke-linecap=\"round\" stroke-dasharray=\"100\" stroke-dashoffset=\"23\"/></svg><output role=\"timer\">04:38</output></div>",
+      "css": ".ds-timer{position:relative;display:grid;place-items:center;width:146px;height:146px;border-radius:15px;background:#33362b;color:#fff}.ds-timer svg{transform:rotate(-90deg);fill:none;stroke-width:15}.ds-timer output{position:absolute;font:440 32px Outfit,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.025em}"
+    }
+  ],
+  "narrative": {
+    "northStar": "灰阶车房里的黄绿信号",
+    "overview": "参考图决定视觉语言。灰白底与煤黑控件让骑手和器材摄影占据主画面；轻字重的大标题和短英文标签保持训练工具的直接感。\n\n清晰的照片交代动作和器材，局部磨砂托住读数与控制。计时区以倒计时为中心，心率与热量分列两侧，并明确标为演示数据。",
+    "keyCharacteristics": ["低彩灰白底，荧光黄绿标记动作与进度。", "骑手与器材摄影主导画面，线描图标服务操作。", "圆形动作键、胶囊控制条、局部磨砂。", "大标题用轻字重，时间读数用等宽数字。"],
+    "rules": [
+      { "name": "The Signal Rule.", "body": "黄绿突出主要入口、当前导航和训练进度；普通筛选和视图切换的选中状态仍用近白。", "section": "colors" },
+      { "name": "The Readout Rule.", "body": "倒计时、课程时长、两侧指标与下一段时间使用等宽数字，读数变化时不挤动周边内容。", "section": "typography" },
+      { "name": "The Local Frost Rule.", "body": "磨砂跟着内容和控件走：用于照片上的局部承托，让摄影主体保留清晰边缘。", "section": "elevation" }
+    ],
+    "dos": ["Do 保留真实骑手与器材照片的主体，文字只在需要处加局部遮罩或磨砂。", "Do 用清楚的白底／黄绿分工和可见的键盘焦点表示控件状态。", "Do 让倒计时稳定可读，并保留心率和热量的演示数据标注。"],
+    "donts": ["Don't 把普通筛选的选中底改成黄绿，或把黄绿扩成大面积装饰底。", "Don't 把磨砂和阴影铺到整个手机屏面，也不为活动记录逐行加卡片。", "Don't 把课程徽标显示成可点击控件，或把演示指标表现成实时传感器数据。"]
+  }
+}

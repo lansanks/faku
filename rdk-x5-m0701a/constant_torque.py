@@ -114,7 +114,8 @@ def send_zero(fd, record=None):
     raise m.MotorError(f"零指令未获有效应答，请立即切断电机独立电源！{last}")
 
 
-def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None, on_encoder=None, on_ready=None):
+def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None, on_encoder=None, on_ready=None,
+        on_given=None):
     target = raw_target(torque_nm)
     step = max(1, min(target, raw_target(DEFAULT_NM)) // 20)
     mode = ModeReader(fd, stopping, record)
@@ -167,6 +168,8 @@ def run(fd, stopping, record=None, *, torque_nm=DEFAULT_NM, live_target=None, on
             value = min(target, value + step)
             reply = drive(fd, value, record=record)
             guard(reply, record)
+            if on_given is not None:
+                on_given(value * NM_PER_AMP / RAW_PER_AMP)  # 已获应答的给定，不是实测力矩。
             if on_encoder is not None:
                 # 规格书 V1.3.2 第 8–9 页：0x64 的 DATA[6:8] 为角度；
                 # 模式反馈相同位置含温度，绝不能按 16 位角度解析。

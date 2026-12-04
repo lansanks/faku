@@ -5,9 +5,12 @@ from collections import deque
 from contextlib import contextmanager
 import fcntl
 import json
+import os
 from pathlib import Path
 import secrets
+import select
 import signal
+import stat
 import struct
 import sys
 import termios
@@ -20,8 +23,12 @@ from period_assist import MAX_RELIEF, MAX_RPM, SLOW_LIMIT, TURN_WAIT, ProfileAss
 HERE = Path(__file__).resolve().parent
 PROBE = selector_probe()
 POLL = .04
-WAIT_SCREEN = 5.
-LEASE = .25
+SCREEN_REBASE = .25
+SCREEN_REOPEN = 1.
+SCREEN_REFRESH = .5
+SCREEN_ERRORS = (OSError, termios.error)
+KNOB_LEASE = 1.
+KNOB_RAMP = 1.
 PHONE_LEASE = 1.
 ENCODER_TIMEOUT = .50
 REPORT_INTERVAL = .25
@@ -166,12 +173,16 @@ class Knob:
         self.revision = secrets.randbits(32)
         self.phone_until = None
         self.step = self.mode = 0
-        self.index = self.last = self.started = self.last_toggle = None
+        self.started = self.clock()  # 板端先启动于零，不等屏幕回包。
+        self.index = self.last = self.last_toggle = None
         self.reason = None
+        self.knob_release = None
+        self.last_drive_nm = 0.
         self.assist = ProfileAssist()
         self.trace = AssistTrace()
         self.encoder_seen = None
         self.motion = MotionTrace() if real and phone else None
+        self.interrupted = None
 
     def stop(self, reason):
         with self.lock:
@@ -180,15 +191,46 @@ class Knob:
 
     def stopped(self):
         with self.lock:
-            now = self.clock()
-            if self.started is not None:
-                if now - self.last >= LEASE:
-                    self.stop("旋钮通信超时")
-                elif self.encoder_seen is not None and now - self.encoder_seen >= ENCODER_TIMEOUT:
-                    self.stop("电机编码器连续 0.5 秒无可用角度采样")
-            if self.phone_until is not None and now >= self.phone_until:
-                self.drop_phone()
-            return bool(self.reason)
+            return self._stopped()
+
+    def _stopped(self):
+        if self.interrupted is not None and self.interrupted.is_set():
+            self.stop("终端请求停止")
+        if self.reason:
+            return True
+        now = self.clock()
+        if self.encoder_seen is not None and now-self.encoder_seen >= ENCODER_TIMEOUT:
+            self.stop("电机编码器连续 0.5 秒无可用角度采样")
+            return True
+        if self.phone_until is not None and now >= self.phone_until:
+            self.drop_phone()
+        if self.knob_release is not None:
+            if now-self.knob_release[0] >= KNOB_RAMP:
+                self._set_step(0)
+        elif self.step and self.phone_until is None and self.last is not None and now-self.last >= KNOB_LEASE:
+            given = self._given(now)
+            if self.real:
+                given = min(given, self.last_drive_nm)  # 缓升时不从尚未发出的高给定开始卸载。
+            self.trace.add(now-self.started, "旋钮离线", "本地给定缓降到零；控制程序继续运行")
+            if given:
+                self.knob_release = (now, given)
+                self._bump()
+            else:
+                self._set_step(0)
+        return False
+
+    def _given(self, now):
+        given = torque(self.step)*(1-self.assist.fraction)
+        if self.knob_release is not None:
+            at, limit = self.knob_release
+            given = min(given, limit * max(0., 1-(now-at)/KNOB_RAMP))
+        return given
+
+    def _display_values(self, now):
+        given = self._given(now)
+        # 缓降时两端用同一档位；给定值不能超过该档上界。
+        step = self.step if self.knob_release is None else (round(1000*given)+7)//8
+        return step, self.mode, given
 
     def mark_motor_ready(self):
         with self.lock:
@@ -199,7 +241,7 @@ class Knob:
         self.revision = (self.revision + 1) & 0xffffffff
 
     def _set_step(self, step, phone=False):
-        if step == self.step:
+        if step == self.step and self.knob_release is None:
             return
         if self.mode:
             # 主动调档开启新一轮标定和减阻，不拿旧负荷下的速度比较。
@@ -207,6 +249,7 @@ class Knob:
             if not step:
                 self.encoder_seen = None
         self.step = step
+        self.knob_release = None
         self.phone_until = self.clock() + PHONE_LEASE if phone and step else None
         self._bump()
 
@@ -222,7 +265,7 @@ class Knob:
         if tag != 0x53 or op not in (1, 2, 3, 4) or step > 50 or (op != 1 and step):
             raise ValueError("同步命令或档位无效")
         with self.lock:
-            if not self.phone or self.stopped() or self.started is None or not self.motor_ready:
+            if not self.phone or self.stopped() or not self.motor_ready:
                 raise ValueError("台架未就绪")
             if op == 3:
                 self._set_step(0)  # 显式置零优先，不因同时转旋钮而拒绝。
@@ -234,15 +277,14 @@ class Knob:
             elif revision != self.revision:
                 raise ValueError("板端设定已变化，请按新档位重新调节")
             else:
-                self._set_step(step, phone=True)
+                self._set_step(step, phone=True)  # 手机可主动接手，重新给定仍沿用驱动缓升。
 
     def phone_snapshot(self):
         with self.lock:
-            ready = not self.stopped() and self.started is not None and self.motor_ready
+            ready = not self.stopped() and self.motor_ready
             flags = int(ready) | (2 * self.real) | (4 * (ready and self.phone_until is not None))
-            step = self.step if ready else 0
-            given = round(torque(step) * 1000 * (1 - self.assist.fraction))
-            return PHONE_STATE.pack(1, flags, self.mode if ready else 0, step, given, self.revision)
+            step, mode, given = self._display_values(self.clock()) if ready else (0, 0, 0)
+            return PHONE_STATE.pack(1, flags, mode, step, round(1000*given), self.revision)
 
     def phone_motion(self):
         with self.lock:
@@ -253,7 +295,11 @@ class Knob:
 
     def target(self):
         with self.lock:
-            return 0. if self.stopped() or self.started is None or not self.motor_ready else torque(self.step)*(1-self.assist.fraction)
+            return 0. if self.stopped() or not self.motor_ready else self._given(self.clock())
+
+    def motor_given(self, nm):
+        with self.lock:
+            self.last_drive_nm = nm
 
     def encoder(self, now, angle, rpm):
         with self.lock:
@@ -276,36 +322,40 @@ class Knob:
                 self.encoder_seen = self.clock()
             return self.target()
 
+    def forget_knob_index(self):
+        with self.lock:
+            self.index = None
+
     def sample(self, index):
         with self.lock:
+            if self._stopped():
+                return
             now = self.clock()
-            if self.stopped():
-                return
             if not 0 <= index < 16:
-                self.stop("无效的编码器索引")
+                self.index = None
                 return
-            if self.last is None:
-                # 第一个绝对索引只用来对零，不把上次停留位置当成力矩。
-                self.step, self.index, self.last, self.started = 0, index, now, now
-                return
-            distance = (index - self.index + 8) % 16 - 8
-            # 过快或方向不可靠时宁可结束，不猜测指令。
+            previous = self.index
+            rebase = previous is None or self.last is None or now-self.last >= SCREEN_REBASE
+            distance = 0 if rebase else (index-previous+8) % 16-8
             if abs(distance) > 3:
-                self.stop("旋转跨档过多，无法可靠判向")
+                # 方向不可靠：丢弃这次变化，只更新索引基准。
+                self.index = index
                 return
-            if self.motor_ready and distance:
+            # 首帧、断续后的首帧只建立索引基准，不补算漏掉的旋转。
+            self.index, self.last = index, now
+            if self.motor_ready and self.knob_release is None and distance:
                 step = max(0, min(50, self.step + distance))
                 if step == self.step:
                     self.phone_until = None  # 即使已经到边界，转动也表示本地接手。
                     self._bump()
                 else:
                     self._set_step(step)
-            self.index, self.last = index, now
 
     def click(self):
         with self.lock:
             now = self.clock()
-            if self.stopped() or self.started is None or not self.motor_ready:
+            if (self.stopped() or not self.motor_ready or self.knob_release is not None or self.index is None
+                    or self.last is None or now-self.last >= SCREEN_REBASE):
                 return
             if self.last_toggle is None or now-self.last_toggle >= .35:
                 self.mode = 1-self.mode
@@ -329,13 +379,164 @@ def motor_worker(state, port):
 
     with driver.m.serial_port(port) as fd:
         driver.run(fd, state.stopped, record, live_target=state.motor_target, on_encoder=state.encoder,
-                   on_ready=state.mark_motor_ready)
+                   on_ready=state.mark_motor_ready, on_given=state.motor_given)
 
 
-def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
-    decoder, display = Decoder(), State()
+class ScreenLink:
+    """尽力收发：不等 ACK，不排队，不把串口异常传给主循环。"""
+    def __init__(self, open_port, state):
+        self.open_port, self.state = open_port, state
+        self.port = None
+        self.decoder = Decoder()
+        self.probe_at = self.retry_at = self.frame_at = 0.
+        self.await_until = None
+        self.warned = False
+
+    def close(self):
+        port, self.port = self.port, None
+        if port is not None:
+            try:
+                port.close()
+            except SCREEN_ERRORS:
+                pass
+
+    def _failed(self, exc):
+        self.close()
+        self.decoder = Decoder()
+        self.await_until = None
+        self.retry_at = self.state.clock() + SCREEN_REOPEN
+        self.state.forget_knob_index()
+        if not self.warned:
+            self.warned = True
+            self.note("串口暂不可用，将重开，进程继续", exc)
+
+    def note(self, message, exc=None):
+        with self.state.lock:
+            self.state.trace.add(self.state.clock()-self.state.started, "旋钮链路",
+                                 f"{message}：{exc}" if exc is not None else message)
+
+    def _write(self, packet):
+        try:
+            return self.port.write(packet) == len(packet)
+        except (BlockingIOError, TimeoutError):
+            return False
+        except SCREEN_ERRORS as exc:
+            self._failed(exc)
+            return False
+
+    def poll(self, now):
+        if self.port is None:
+            if now < self.retry_at:
+                return
+            try:
+                self.port = self.open_port()
+            except SCREEN_ERRORS as exc:
+                self._failed(exc)
+                return
+            self.probe_at = now
+            if self.warned:
+                self.note("串口已打开，等待新索引")
+                self.warned = False
+        try:
+            data = self.port.read(256)
+        except (BlockingIOError, TimeoutError):
+            data = b""
+        except SCREEN_ERRORS as exc:
+            self._failed(exc)
+            return
+        now = self.state.clock()
+        if self.await_until is not None and now > self.await_until:
+            self.await_until = None
+        if self.decoder.buf and now-self.frame_at >= SCREEN_REBASE:
+            self.decoder.buf.clear()  # 不能把长时间前的半帧拼到恢复时的新帧。
+        if data:
+            self.frame_at = now
+        index, toggle = None, False
+        for body in self.decoder.feed(data):
+            if len(body) == 7 and body.startswith(PROBE[3:8]) and self.await_until is not None:
+                index = int.from_bytes(body[5:], "big")
+            elif len(body) in (5, 33) and body[0] == 0x41:
+                toggle |= (TOGGLE, 1) in struct.iter_unpack(">HH", body[1:])
+        if toggle:
+            self.state.click()  # 必须已有新鲜索引，不消费恢复批次里的旧双击。
+        if index is not None:
+            self.await_until = None
+            self.state.sample(index)
+        if now >= self.probe_at:
+            sent = self._write(PROBE)
+            self.probe_at = self.state.clock()+POLL
+            self.await_until = self.probe_at if sent else None
+
+    def display(self, packet):
+        return self.port is not None and self._write(packet)
+
+
+class ScreenPort:
+    def __init__(self, path, reserved=None):
+        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        self.exclusive = False
+        try:
+            self._configure(path, reserved)
+            self.poller = select.poll()
+            self.poller.register(self.fd, select.POLLIN)
+        except SCREEN_ERRORS:
+            try:
+                self.close()
+            except OSError:
+                pass
+            raise
+
+    def _configure(self, path, reserved):
+        screen_device = os.fstat(self.fd)
+        if not stat.S_ISCHR(screen_device.st_mode):
+            raise OSError(f"{path} 不是串口字符设备")
+        if reserved is not None:
+            # 检查实际打开的设备再配置，避免重连时把屏幕命令写进 RS485。
+            try:
+                motor_device = os.stat(reserved)
+            except FileNotFoundError:
+                pass
+            else:
+                if stat.S_ISCHR(motor_device.st_mode) and screen_device.st_rdev == motor_device.st_rdev:
+                    raise OSError("屏幕 UART 与电机 RS485 指向同一设备")
+        fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.ioctl(self.fd, termios.TIOCEXCL)
+        self.exclusive = True
+        config = termios.tcgetattr(self.fd)
+        config[:6] = [
+            0, 0, termios.CS8 | termios.CLOCAL | termios.CREAD, 0,
+            termios.B57600, termios.B57600,
+        ]
+        config[6][termios.VMIN] = config[6][termios.VTIME] = 0
+        termios.tcsetattr(self.fd, termios.TCSANOW, config)
+        termios.tcflush(self.fd, termios.TCIFLUSH)
+
+    def read(self, count):
+        for _, flags in self.poller.poll(0):
+            if flags & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
+                raise OSError("屏幕串口断开或出错")
+            if flags & select.POLLIN:
+                return os.read(self.fd, count)
+        return b""
+
+    def write(self, packet):
+        # 只做一次非阻塞写，不等待串口缓冲有空位，也不补写半帧。
+        return os.write(self.fd, packet)
+
+    def close(self):
+        if self.exclusive:
+            try:
+                fcntl.ioctl(self.fd, termios.TIOCNXCL)
+            except OSError:
+                pass
+        os.close(self.fd)
+
+
+def serve(open_port, state, tiles, motor_port=None, run_motor=motor_worker, *, interrupted=None):
+    screen, display = ScreenLink(open_port, state), State()
     worker = None
     failures = []
+
     def drive():
         try:
             run_motor(state, motor_port)
@@ -343,67 +544,63 @@ def serve(screen, state, tiles, motor_port=None, run_motor=motor_worker):
             failures.append(exc)
         finally:
             state.stop("电机控制线程已退出")
-    previous = None
-    reported_ready = False
-    opened = probe_at = state.clock()
-    awaiting = False
+
+    previous = announced = None
+    display_at = 0.
+    reported_ready = online = False
+    state.interrupted = interrupted
     try:
+        if motor_port is not None and not state.stopped():
+            worker = threading.Thread(target=drive, name="pinx-motor")
+            worker.start()
         while not state.stopped():
             now = state.clock()
-            # 出力后的 250 ms 看门狗由 stopped() 和电机线程独立检查。
-            if state.started is None and now - (state.last if state.last is not None else opened) >= WAIT_SCREEN:
-                state.stop("启动等待：连续 5 秒无有效编码器应答，请检查屏幕通信")
-                break
-            # 丢帧不阻塞下一轮，也不追发过期的查询。每轮最多采纳一条合法应答。
-            if now >= probe_at:
-                screen.write(PROBE)
-                awaiting, probe_at = True, now + POLL
-            for body in decoder.feed(screen.read(256)):
-                if len(body) == 7 and body[:5] == PROBE[3:8] and awaiting:
-                    awaiting = False
-                    state.sample(int.from_bytes(body[5:], "big"))
-                elif len(body) in (5, 33) and body[0] == 0x41:
-                    if (TOGGLE, 1) in struct.iter_unpack(">HH", body[1:]):
-                        state.click()
+            screen.poll(now)
             if state.stopped():
                 break
+            now = state.clock()
             with state.lock:
-                relief = state.assist.fraction
                 trace = state.trace.drain()
-                step, mode = state.step, state.mode
+                target = state.step
+                step, mode, given = state._display_values(now)
                 source = "手机" if state.phone_until is not None else "旋钮/本地"
                 assist_event = state.assist.event
                 motor_ready = state.real and state.motor_ready
+                fresh = state.index is not None and now-state.last < SCREEN_REBASE
+            if fresh != online:
+                online = fresh
+                screen.note("已收到有效索引" if online else "索引暂不可用，不补算转动")
             if motor_ready and not reported_ready:
                 print("台架就绪：零指令和电流环已确认，可调档。", flush=True)
                 reported_ready = True
             if trace:
                 print("\n".join(trace), flush=True)
-            current = (step, mode, round(step*(1-relief)))
-            if state.last is not None and current != previous:
+            current = (step, mode, round(given/.008))
+            if current != previous or now >= display_at:
                 display.update(mode, step, current[2])
-                screen.write(display.display(tiles))
-                if previous is None or current[:2] != previous[:2]:
-                    name = "速度曲线助力" if mode else "恒定阻力"
-                    print(log_line(state.clock()-state.started, "设定",
-                                   f"{name}：档位 {step/10:.1f}，"
-                                   f"设定 {torque(step):.3f} N·m（{source}）"), flush=True)
-                    if mode and step and motor_port is not None:
-                        print(log_line(state.clock()-state.started, "标定", assist_event), flush=True)
-                previous = current
-            if state.started is not None and motor_port is not None and worker is None:
-                worker = threading.Thread(target=drive)
-                worker.start()
+                screen.display(display.display(tiles))
+                display_at = now+SCREEN_REFRESH  # 只发当下快照，定期刷新可覆盖未送达的显示。
+            if announced != (target, mode):
+                name = "速度曲线助力" if mode else "恒定阻力"
+                print(log_line(now-state.started, "设定",
+                               f"{name}：档位 {target/10:.1f}，"
+                               f"设定 {torque(target):.3f} N·m（{source}）"), flush=True)
+                if mode and target and motor_port is not None:
+                    print(log_line(now-state.started, "标定", assist_event), flush=True)
+                announced = (target, mode)
+            previous = current
+            if interrupted is None:
+                time.sleep(.005)
+            else:
+                interrupted.wait(.005)
     finally:
         state.stop("退出")
         if worker:
             worker.join()
         # 置零显示是尽力而为；屏显不是实际反馈。
         display.update(0, 0, 0)
-        try:
-            screen.write(display.display(tiles))
-        except OSError:
-            pass
+        screen.display(display.display(tiles))
+        screen.close()
         trace = state.trace.drain()  # 电机线程已退出，打印尚未输出的事件
         if trace:
             print("\n".join(trace), flush=True)
@@ -471,8 +668,7 @@ def main():
     p.add_argument("--screen-port", default="/dev/ttyS1")
     p.add_argument("--motor-port", default="/dev/ttyUSB0", type=Path)
     args = p.parse_args()
-    import serial
-    if args.confirm_bench and Path(args.screen_port).resolve() == args.motor_port.resolve():
+    if args.confirm_bench and os.path.realpath(args.screen_port) == os.path.realpath(args.motor_port):
         p.error("屏幕 UART 和电机 RS485 不能为同一端口")
     tiles = json.loads((HERE/"tile_map.json").read_text())
     state = Knob(real=args.confirm_bench, phone=args.with_phone)
@@ -480,25 +676,16 @@ def main():
     interrupted = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: interrupted.set())
-    class Screen:
-        def read(self, count):
-            data = port.read(count)
-            if interrupted.is_set():
-                state.stop("终端请求停止")
-            return data
-        def write(self, data):
-            return port.write(data)
     print(("真实空载台架" if args.confirm_bench else "预演（不打开电机）")
-          +"：自动归零，旋转调力；双击切模式，不是停止键。Ctrl+C 结束。", flush=True)
+          +"：从零启动，旋钮串口尽力收发；双击切模式，不是停止键。Ctrl+C 结束。", flush=True)
     if args.confirm_bench:
-        print(f"助力日志：相对归零时刻；慢超过 {SLOW_LIMIT:.0%} 才减阻，最高 {MAX_RELIEF:.0%}；"
+        print(f"助力日志：相对板端启动时刻；慢超过 {SLOW_LIMIT:.0%} 才减阻，最高 {MAX_RELIEF:.0%}；"
               f"接近停转先观察 {TURN_WAIT:.2f} s；档位和模式不变时，整次助力只减不升；"
               "目标是给定值，不是实测力矩。", flush=True)
-    with serial.Serial(args.screen_port, 57600, timeout=.01, write_timeout=.1, exclusive=True) as port:
-        fcntl.ioctl(port.fileno(), termios.TIOCEXCL)
-        with phone_server(state, args.adapter, interrupted):
-            port.reset_input_buffer()
-            return serve(Screen(), state, tiles, args.motor_port if args.confirm_bench else None)
+    with phone_server(state, args.adapter, interrupted):
+        motor_port = args.motor_port if args.confirm_bench else None
+        return serve(lambda: ScreenPort(args.screen_port, motor_port), state, tiles, motor_port,
+                     interrupted=interrupted)
 
 
 if __name__ == "__main__":

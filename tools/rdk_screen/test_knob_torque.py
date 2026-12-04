@@ -1,4 +1,6 @@
 import json
+import os
+import pty
 import struct
 import sys
 import time
@@ -17,6 +19,28 @@ from test_m0701a import emulator
 from test_period_assist import changing_pull, shortened_turn, trajectory
 
 
+def index_frame(index):
+    return frame(k.PROBE[3:8]+struct.pack(">H", index))
+
+
+class ScreenStub:
+    def __init__(self):
+        self.data = b""
+        self.sent = []
+        self.closed = False
+
+    def write(self, packet):
+        self.sent.append(packet)
+        return len(packet)
+
+    def read(self, _):
+        data, self.data = self.data, b""
+        return data
+
+    def close(self):
+        self.closed = True
+
+
 class Mapping(unittest.TestCase):
     def test_all_steps(self):
         self.assertEqual([round(k.torque(i)*1000) for i in range(51)], list(range(0, 401, 8)))
@@ -28,7 +52,7 @@ class Mapping(unittest.TestCase):
         now = 0.
         s = k.Knob(lambda: now)
         s.click()
-        self.assertIsNone(s.started)
+        self.assertIsNone(s.index)
         s.sample(15)
         self.assertEqual((s.started, s.mode, s.target()), (0., 0, 0.))
         now = .1
@@ -45,17 +69,57 @@ class Mapping(unittest.TestCase):
         s.sample(1)
         self.assertEqual(s.target(), .016)
         now += .26
-        s.sample(2)
         s.click()
-        self.assertTrue(s.stopped())
-        self.assertEqual(s.target(), 0)
+        self.assertEqual(s.mode, 0)
+        s.sample(2)
+        self.assertFalse(s.stopped())
+        self.assertEqual(s.target(), .016)
+        s.sample(3)
+        self.assertEqual(s.target(), .024)
 
-    def test_invalid_index_jump_stops(self):
+    def test_invalid_index_jump_is_not_a_command_or_a_stop(self):
         for index in (4, 8, 16):
-            state = k.Knob()
-            state.sample(0)
-            state.sample(index)
-            self.assertTrue(state.stopped())
+            with self.subTest(index=index):
+                state = k.Knob(lambda: 0.)
+                state.sample(15)
+                state.sample(0)
+                seen = state.revision
+                state.sample(index)
+                self.assertFalse(state.stopped())
+                self.assertEqual((state.target(), state.revision), (.008, seen))
+                if index == 16:
+                    state.sample(9)
+                    self.assertEqual(state.target(), .008)
+                    index = 9
+                state.sample(index+1)
+                self.assertEqual(state.target(), .016)
+
+    def test_local_loss_ramps_from_accepted_drive_and_never_replays(self):
+        now = 0.
+        s = k.Knob(lambda: now, real=True)
+        s.mark_motor_ready()
+        s.sample(0)
+        s.sample(3)
+        s.motor_given(.016)  # 驱动正在缓升，已应答给定小于目标 0.024。
+        now = k.SCREEN_REBASE+.05
+        self.assertEqual(s.target(), .024)
+        now = k.KNOB_LEASE
+        self.assertEqual(s.target(), .016)
+        self.assertFalse(s.stopped())
+        now += k.KNOB_RAMP/2
+        self.assertAlmostEqual(s.target(), .008)
+        s.sample(15)
+        s.sample(0)
+        s.click()
+        self.assertEqual(s.mode, 0)
+        self.assertAlmostEqual(s.target(), .008)
+        now = k.KNOB_LEASE+k.KNOB_RAMP
+        self.assertEqual(s.target(), 0.)
+        s.sample(8)
+        self.assertEqual(s.target(), 0.)
+        s.sample(9)
+        self.assertEqual(s.target(), .008)
+        self.assertFalse(s.stopped())
 
     def test_valid_feedback_continues_until_manual_stop(self):
         now = 0.
@@ -230,87 +294,179 @@ class Mapping(unittest.TestCase):
         self.assertIn("保持减阻 25.0%", lines[0])
         self.assertEqual(state.assist.fraction, .25)
 
-    def test_screen_to_rs485_then_screen_loss(self):
-        state, fake = k.Knob(), Motor()
+    def test_screen_to_rs485_then_screen_loss_and_recovery_in_one_session(self):
+        state, fake = k.Knob(real=True), Motor()
         fake.mode = driver.CURRENT
         tiles = json.loads((k.HERE/"tile_map.json").read_text())
-        class Screen:
-            index = last_step = 0
-            data = b""
-            moved = falling = False
-            toggle_sent = False
-            modes = None
-            dropped = False
-            def write(self, data):
-                if data != k.PROBE:
-                    self.last_step = int.from_bytes(data[6:8], 'big')
-                    self.modes.append(int.from_bytes(data[8:10], 'big'))
-                    return
-                if self.falling and fake.values[-1:] == [driver.raw_target(.016)]:
-                    return  # 失联时保持端口打开，但没有有效应答
-                if self.moved and not self.dropped:
-                    self.dropped = True
-                    return  # 已解锁时偶发漏一帧，不应退出
-                if self.moved:
+        deadline = time.monotonic()+5
+
+        class Screen(ScreenStub):
+            index = stage = 0
+            loss_start = None
+            recovered_at = None
+
+            def write(self, packet):
+                if packet != k.PROBE:
+                    return super().write(packet)
+                if self.stage == 0:
                     if fake.values[-1:] == [driver.raw_target(.040)]:
-                        self.falling = True
-                    self.index = 2 if self.falling else min(5, self.index+1)
-                self.data += frame(k.PROBE[3:8]+struct.pack('>H', self.index))
-                if fake.values and not self.moved:
-                    self.moved = True  # 电机已自行接收零指令，未按键才开始旋转
-                if self.index == 4 and not self.toggle_sent:
-                    self.data += frame(struct.pack('>BHH', 0x41, TOGGLE, 1))
-                    self.toggle_sent = True
+                        self.stage = 1
+                        self.loss_start = len(fake.values)
+                    elif state.motor_ready and state.index is not None:
+                        self.index = min(5, self.index+1)
+                elif self.stage == 1 and state.step == 0 and fake.values[-1:] == [0]:
+                    self.stage, self.index = 2, 13  # 掉线期间的旋钮位置不转成力矩
+                elif self.stage == 2:
+                    if state.index == 13:
+                        self.stage, self.index = 3, 14
+                        self.recovered_at = len(fake.values)
+                elif self.stage == 3 and fake.values[-1:] == [driver.raw_target(.008)]:
+                    state.stop("终端请求停止")
+                if self.stage != 1:
+                    self.data = index_frame(self.index)
+                return len(packet)
+
             def read(self, _):
-                time.sleep(.005)
                 if time.monotonic() > deadline:
                     raise AssertionError("端到端模拟超时")
-                data, self.data = self.data, b""
-                return data
-        screen = Screen()
-        screen.modes = []
-        deadline = time.monotonic()+6
-        with emulator(fake) as (fd, _), patch.object(driver.m, "PERIOD", .002):
-            result = k.serve(screen, state, tiles, motor_port="模拟电机",
-                             run_motor=lambda s, _: driver.run(fd, s.stopped, live_target=s.motor_target,
-                                                               on_encoder=s.encoder))
-        self.assertEqual(result, 1)
-        self.assertIn("超时", state.reason)
-        self.assertEqual(max(fake.values), driver.raw_target(.040))
-        self.assertEqual(fake.values[-1], 0)
-        self.assertTrue(screen.falling)
-        self.assertTrue(screen.dropped)
-        self.assertIn(1, screen.modes)
-        self.assertEqual(screen.last_step, 0)
+                return super().read(256)
 
-    def test_noisy_start_then_lost_link_does_not_rearm(self):
+        screen = Screen()
+        with emulator(fake) as (fd, _), patch.object(driver.m, "PERIOD", .002), \
+                patch.object(k, "KNOB_LEASE", .5), patch.object(k, "KNOB_RAMP", .3):
+            result = k.serve(lambda: screen, state, tiles, motor_port="模拟电机",
+                             run_motor=lambda s, _: driver.run(fd, s.stopped, live_target=s.motor_target,
+                                                               on_encoder=s.encoder, on_ready=s.mark_motor_ready,
+                                                               on_given=s.motor_given))
+        self.assertEqual(result, 0)
+        self.assertEqual(state.reason, "终端请求停止")
+        self.assertEqual(max(fake.values), driver.raw_target(.040))
+        loss = fake.values[screen.loss_start:screen.recovered_at]
+        self.assertEqual(loss, sorted(loss, reverse=True))
+        self.assertTrue(any(0 < v < loss[0] for v in loss))
+        self.assertEqual((loss[0], loss[-1]), (driver.raw_target(.040), 0))
+        self.assertEqual(fake.values[-2], driver.raw_target(.008))
+        self.assertEqual(fake.values[-1], 0)
+        self.assertEqual(int.from_bytes(screen.sent[-1][6:8], "big"), 0)
+        self.assertTrue(screen.closed)
+
+
+class BestEffort(unittest.TestCase):
+    def test_uart_no_echo_polling_and_reopen_without_replaying_input(self):
         now = 0.
         state = k.Knob(lambda: now)
-        observed = []
-        class Screen:
-            count = 0
-            data = b""
-            def write(self, data):
-                if data != k.PROBE:
-                    observed.append(state.step)
-                    return
-                self.count += 1
-                # 启动噪声超过 250 ms 不误解锁；首个有效索引归零，断联后不恢复。
-                index = {12: 10, 13: 11, 25: 5}.get(self.count)
-                body = k.PROBE[3:8]+struct.pack('>H', index or 0)
-                packet = frame(body)
-                self.data = packet if index is not None else packet[:-1]+bytes([packet[-1]^1])
-            def read(self, _):
+        first, second = ScreenStub(), ScreenStub()
+        open_attempts = []
+
+        def open_port():
+            open_attempts.append(now)
+            if len(open_attempts) == 1:
+                raise FileNotFoundError("旋钮没插")
+            return first if len(open_attempts) == 2 else second
+
+        link = k.ScreenLink(open_port, state)
+        link.poll(now)
+        now = .99
+        link.poll(now)
+        self.assertEqual(open_attempts, [0.])
+        now = 1.
+        with patch.object(first, "write", return_value=2):
+            link.poll(now)  # 短写：不排队，也不接受此轮伪应答
+        now = 1.01
+        first.data = index_frame(12)
+        link.poll(now)
+        self.assertIsNone(state.index)
+        now = 1.05
+        link.poll(now)
+        self.assertEqual(first.sent, [k.PROBE])
+        now = 1.06
+        valid = index_frame(0)
+        bad = valid[:-1]+bytes((valid[-1]^1,))
+        first.data = k.PROBE+bad+valid[:4]
+        link.poll(now)
+        self.assertIsNone(state.index)
+        now = 1.07
+        first.data = valid[4:]
+        link.poll(now)
+        self.assertEqual(state.index, 0)
+        now = 1.08
+        first.data = index_frame(2)
+        link.poll(now)
+        self.assertEqual(state.target(), 0.)  # 没有未完成的有效查询
+        now = 1.10
+        link.poll(now)
+        now = 1.11
+        first.data = index_frame(1)+index_frame(2)
+        link.poll(now)
+        self.assertEqual(state.target(), .016)
+        with patch.object(first, "read", side_effect=OSError("串口断开")):
+            now = 1.12
+            link.poll(now)
+        self.assertTrue(first.closed)
+        self.assertEqual(state.target(), .016)
+        self.assertFalse(state.stopped())
+        now = 2.13
+        link.poll(now)
+        now = 2.14
+        second.data = index_frame(15)+frame(struct.pack(">BHH", 0x41, TOGGLE, 1))
+        link.poll(now)
+        self.assertEqual((state.index, state.mode), (15, 0))
+        self.assertFalse(state.stopped())
+
+    def test_screen_write_failure_and_lost_display_packets_do_not_queue_old_values(self):
+        now = 0.
+        state = k.Knob(lambda: now, phone=True)
+        tiles = json.loads((k.HERE/"tile_map.json").read_text())
+
+        class Screen(ScreenStub):
+            dropped = False
+
+            def write(self, packet):
+                if packet == k.PROBE:
+                    raise BlockingIOError("发送忙")
+                if not self.dropped:
+                    self.dropped = True
+                    return 0
+                return super().write(packet)
+
+            def read(self, count):
                 nonlocal now
-                now += .01
-                self.assert_deadline()
-                data, self.data = self.data, b""
-                return data
-            def assert_deadline(self):
-                if now > 7:
-                    raise AssertionError("无有效数据时没有结束")
-        self.assertEqual(k.serve(Screen(), state, ()), 1)
-        self.assertEqual(observed[:2], [0, 1])
-        self.assertGreater(state.started, k.LEASE)
-        self.assertIn('超时', state.reason)
-        self.assertEqual(state.target(), 0)
+                now += .05
+                if now < .2:
+                    state.phone_command(k.PHONE_PACKET.pack(0x53, 1, 5 if now == .05 else 8, state.revision))
+                if now > .8:
+                    state.stop("终端请求停止")
+                return super().read(count)
+
+        screen = Screen()
+        self.assertEqual(k.serve(lambda: screen, state, tiles), 0)
+        steps = [int.from_bytes(packet[10:12], "big") for packet in screen.sent]
+        self.assertEqual(steps, [8, 8, 0])
+
+    def test_nonblocking_pty_io_and_port_collision(self):
+        master, slave = pty.openpty()
+        path = Path(os.ttyname(slave))
+        try:
+            with self.assertRaisesRegex(OSError, "同一设备"):
+                k.ScreenPort(path, path)
+            port = k.ScreenPort(path)
+            try:
+                self.assertEqual(port.read(256), b"")
+                data = index_frame(7)
+                os.write(master, data)
+                ready = k.select.poll()
+                ready.register(slave, k.select.POLLIN)
+                self.assertTrue(ready.poll(200))
+                self.assertEqual(port.read(256), data)
+                self.assertEqual(port.write(k.PROBE), len(k.PROBE))
+                self.assertEqual(os.read(master, 256), k.PROBE)
+                os.close(master)
+                master = None
+                with self.assertRaises(OSError):
+                    port.read(256)
+            finally:
+                port.close()
+        finally:
+            os.close(slave)
+            if master is not None:
+                os.close(master)

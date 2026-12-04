@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#e1e2df">
+  <meta name="description" content="A pocket studio for indoor cycling. Set up, pick an interval ride, and train to the clock.">
+  <title>Cadence · Indoor Cycling</title>
+  <link rel="icon" href="assets/cadence.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="training.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+<!--
+THESIS: 把参考图的三张手机稿变成可操作的骑行流程，不做营销首页。
+OWN-WORLD: 石灰灰、煤黑和一处荧光黄绿；摄影占主体，磨砂只托住控件，圆按钮指向动作。
+STORY: 先检查器材，选挑战，然后看段落计时。数据演示与实际计时明确区分。
+FIRST VIEWPORT: 桌面错落三屏，手机单屏从 Challenges 开始；首张照片卡上的黄绿箭头进入计时。
+FORM: 用户提供的三屏参考图锁定视觉方向；工作流种子 00b9efa8。
+FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md
+-->
+  <svg class="symbol-bank" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.6"/><rect x="14" y="4" width="6" height="6" rx="1.6"/><rect x="4" y="14" width="6" height="6" rx="1.6"/><rect x="14" y="14" width="6" height="6" rx="1.6"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11M4 6.5h.1M4 12h.1M4 17.5h.1"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M6.5 17.5 17 7m-8 0h8v8"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.9v4.3l2.8 1.9"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.4"/><path d="M10 3h4m-2 3v1m0 3v4m5.7-6.5 1.3-1.4"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4.4 10.1 10.6 4.7a2.1 2.1 0 0 1 2.8 0l6.2 5.4v7.5a2 2 0 0 1-2 2h-2.8v-5H9.2v5H6.4a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-interval" viewBox="0 0 24 24"><rect x="3.9" y="4.4" width="5.7" height="5.7" rx="1.6" transform="rotate(31 6.75 7.25)"/><rect x="14.4" y="14" width="5.7" height="5.7" rx="1.6" transform="rotate(31 17.25 16.85)"/><path d="m14.6 5.6 2 2-9.2 9.2-2-2 9.2-9.2Z"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v13.5A2.5 2.5 0 0 0 6.5 20H20M7 15l4.2-4.7 3.1 2.8 5.4-5.5"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="m9.5 4-.6 2-1.7 1-2-.5-1.7 3 .9 1.7v2l-.9 1.7 1.7 3 2-.4 1.7 1 .6 2h3.6l.7-2 1.7-1 2 .5 1.7-3-.9-1.7v-2l.9-1.7-1.7-3-2 .4-1.7-1-.7-2Z" transform="translate(.7 -.2)"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.1 5.7a4.8 4.8 0 0 0-6.8 0L12 7l-1.3-1.3a4.8 4.8 0 1 0-6.8 6.8L12 20l8.1-7.5a4.8 4.8 0 0 0 0-6.8Z"/><path d="M6.9 11.8h3.2l1.2-2.2 1.8 4.1 1.3-1.9h2.1"/></symbol>
+    <symbol id="i-fire" viewBox="0 0 24 24"><path d="M12.6 3.3c1.9 3.1 1.2 4.7.1 6.3-.7.9-.5 2.1.2 2.8 1.4.2 2.9-1 3.1-2.2 1.7 1.7 2.8 3.2 2.8 5.3A6.5 6.5 0 0 1 12 21a6.4 6.4 0 0 1-6.8-5.9c0-2.9 2.3-4.4 4-6.2.8-.9 2.2-2.7 3.4-5.6Z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M9 5.6c-.8-.5-1.8.1-1.8 1v10.8c0 .9 1 1.5 1.8 1l8.4-5.4a1.2 1.2 0 0 0 0-2Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4.3" height="14" rx="1.4"/><rect x="13.7" y="5" width="4.3" height="14" rx="1.4"/></symbol>
+    <symbol id="i-back-stage" viewBox="0 0 24 24"><path d="m8.5 5-4 4 4 4M5 9h9.5a4.3 4.3 0 1 1 0 8.6H11"/></symbol>
+    <symbol id="i-next-stage" viewBox="0 0 24 24"><path d="m15.5 5 4 4-4 4M19 9H9.5a4.3 4.3 0 1 0 0 8.6H13"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 0 1 13.4-4.8L20 8m0-4v4h-4m4 6a8 8 0 0 1-13.4 4.8L4 16m0 4v-4h4"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4.2-4.2L12 15l4.2-4.2M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="3" width="11" height="18" rx="2.3"/><path d="M11 17.7h2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.3 4.3L19 7"/></symbol>
+  </svg>
+
+  <header class="studio-bar">
+    <div class="studio-identity">
+      <img src="assets/cadence.svg" alt="" width="39" height="39">
+      <div><strong>Cadence</strong><span>Indoor cycling</span></div>
+    </div>
+    <div class="studio-tools">
+      <button class="studio-view" type="button" data-action="studio-view" aria-pressed="false">
+        <svg class="icon"><use href="#i-phone"/></svg><span id="studio-view-label">Single view</span>
+      </button>
+      <a class="studio-download" href="dist/Cadence-debug.apk" download>
+        <svg class="icon"><use href="#i-download"/></svg> Android APK
+      </a>
+    </div>
+  </header>
+
+  <main id="app" class="scene" data-screen="challenges" data-mode="auto">
+    <section id="guide" class="device device--guide" aria-labelledby="guide-title">
+      <span class="device-island" aria-hidden="true"></span>
+      <div class="guide-art" id="guide-art" data-step="1">
+        <img id="guide-photo" src="assets/handlebars.webp" alt="" width="732" height="1230">
+      </div>
+      <div class="guide-brand" aria-hidden="true"><img src="assets/bike-mark.webp" alt="" width="76" height="65"></div>
+      <h1 class="guide-title" id="guide-title" tabindex="-1"><span>Getting<br>Ready</span>to Train</h1>
+      <div class="guide-pointer" id="guide-pointer" data-step="1">
+        <button class="circle-button guide-hotspot" type="button" data-action="guide-tip" aria-label="How to adjust the handlebars" aria-expanded="false" aria-controls="guide-tip">
+          <svg class="icon"><use href="#i-gear"/></svg>
+        </button>
+        <span class="guide-pointer-text" id="guide-pointer-text">Customize<br>Handlebar<br>Height</span>
+      </div>
+      <aside class="guide-info" id="guide-tip" aria-labelledby="guide-tip-title" hidden>
+        <button class="circle-button guide-tip-close" type="button" data-action="guide-tip" aria-label="Close setup tip"><svg class="icon"><use href="#i-close"/></svg></button>
+        <h2 id="guide-tip-title"></h2>
+        <p id="guide-tip-body"></p>
+      </aside>
+      <nav class="guide-pager" aria-label="Bike setup steps">
+        <button class="circle-button guide-prev" type="button" data-action="guide-prev" aria-label="Previous setup step"><svg class="icon"><use href="#i-left"/></svg></button>
+        <div class="guide-dots">
+          <button type="button" data-step-index="0" aria-label="Step 1: saddle height"><span></span></button>
+          <button type="button" data-step-index="1" aria-label="Step 2: handlebar height" aria-current="step"><span></span></button>
+          <button type="button" data-step-index="2" aria-label="Step 3: pedal straps"><span></span></button>
+        </div>
+        <button class="circle-button guide-next" type="button" data-action="guide-next" aria-label="Next setup step"><svg class="icon"><use id="guide-next-icon" href="#i-right"/></svg></button>
+      </nav>
+    </section>
+
+    <section id="library" class="device device--library" aria-label="Training library">
+      <span class="device-island" aria-hidden="true"></span>
+      <section id="catalog" class="library-scroll" aria-labelledby="catalog-title">
+        <div class="catalog-toolbar">
+          <div class="view-switch" role="group" aria-label="Challenge layout">
+            <button class="circle-button" type="button" data-layout="grid" aria-label="Grid view" aria-pressed="false"><svg class="icon"><use href="#i-grid"/></svg></button>
+            <button class="circle-button" type="button" data-layout="list" aria-label="List view" aria-pressed="true"><svg class="icon"><use href="#i-list"/></svg></button>
+          </div>
+        </div>
+        <h1 class="library-title" id="catalog-title" tabindex="-1">Challenges</h1>
+        <div class="filters" role="group" aria-label="Filter challenges">
+          <button type="button" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-filter="beginner" aria-pressed="false">Beginner</button>
+          <button type="button" data-filter="duration" aria-pressed="false">30–45 min</button>
+        </div>
+        <div class="course-list" id="course-list" data-layout="list"></div>
+        <p class="sr-only" id="course-status" role="status"></p>
+      </section>
+      <section id="activity" class="library-scroll activity" aria-labelledby="activity-title" hidden>
+        <h1 class="library-title" id="activity-title" tabindex="-1">Activity</h1>
+        <p class="activity-subtitle">Completed rides on this device.</p>
+        <div id="activity-content"></div>
+      </section>
+      <div class="dock-fade" aria-hidden="true"></div>
+      <nav class="app-dock" aria-label="App navigation">
+        <button class="circle-button" type="button" data-screen="guide" aria-label="Bike setup"><svg class="icon"><use href="#i-home"/></svg></button>
+        <button class="circle-button" type="button" data-screen="challenges" aria-label="Challenges" aria-current="page"><svg class="icon"><use href="#i-timer"/></svg></button>
+        <button class="circle-button" type="button" data-screen="ride" aria-label="Training timer"><svg class="icon"><use href="#i-interval"/></svg></button>
+        <button class="circle-button" type="button" data-screen="activity" aria-label="Activity"><svg class="icon"><use href="#i-chart"/></svg></button>
+      </nav>
+    </section>
+
+    <section id="ride" class="device device--ride" aria-label="Training timer">
+      <div class="ride-visual" aria-hidden="true"><img src="assets/rider.webp" width="732" height="663" alt=""></div>
+      <div class="ride-bed" aria-hidden="true"></div>
+      <span class="device-island" aria-hidden="true"></span>
+      <button class="circle-button ride-close" type="button" data-action="ride-close" aria-label="Back to challenges"><svg class="icon"><use href="#i-close"/></svg></button>
+      <div class="ride-hud" id="ride-hud">
+        <div class="phase-strip" id="phase-strip" role="progressbar" aria-label="Training stages" aria-valuemin="0" aria-valuemax="24" aria-valuenow="4"></div>
+        <div class="phase-label" id="phase-label"></div>
+        <div class="ride-readout">
+          <div class="metric" aria-label="Example heart rate: 135 beats per minute">
+            <svg class="icon"><use href="#i-heart"/></svg><strong>135</strong><span>bpm</span>
+          </div>
+          <div class="timer">
+            <svg class="timer-ring" viewBox="0 0 168 168" aria-hidden="true">
+              <circle class="timer-track" cx="84" cy="84" r="74"/>
+              <circle class="timer-progress" id="timer-progress" cx="84" cy="84" r="74" pathLength="100" stroke-dasharray="100" stroke-dashoffset="23"/>
+            </svg>
+            <output id="timer-output" role="timer" aria-label="Time remaining">04:38</output>
+          </div>
+          <div class="metric" aria-label="Example energy: 240 kilocalories">
+            <svg class="icon"><use href="#i-fire"/></svg><strong>240</strong><span>kcal</span>
+          </div>
+        </div>
+        <p class="demo-note">Heart rate &amp; calories: demo data</p>
+        <div class="ride-controls" role="group" aria-label="Timer controls">
+          <button class="circle-button" type="button" data-action="stage-prev" aria-label="Previous interval"><svg class="icon"><use href="#i-back-stage"/></svg></button>
+          <button class="circle-button ride-play" type="button" data-action="play" aria-label="Start timer"><svg class="icon"><use id="play-icon" href="#i-play"/></svg></button>
+          <button class="circle-button" type="button" data-action="stage-next" aria-label="Next interval"><svg class="icon"><use href="#i-next-stage"/></svg></button>
+        </div>
+        <div class="ride-upnext">
+          <span class="next-chip" id="next-chip">Next</span>
+          <div class="next-description"><strong id="next-label">Recover</strong><span id="next-time">01:00</span></div>
+          <button class="circle-button next-reset" type="button" data-action="stage-reset" aria-label="Restart current interval"><svg class="icon"><use href="#i-reset"/></svg></button>
+        </div>
+        <p class="sr-only" id="ride-announcement" role="status"></p>
+      </div>
+      <section class="ride-finished" id="ride-finished" aria-labelledby="finish-title" hidden>
+        <span class="finish-mark"><svg class="icon"><use href="#i-check"/></svg></span>
+        <h2 id="finish-title" tabindex="-1">Ride complete</h2>
+        <p id="finish-text"></p>
+        <button type="button" class="accent-button" data-action="view-activity">View activity <svg class="icon"><use href="#i-arrow"/></svg></button>
+        <button type="button" class="finish-replay" data-action="replay">Ride again</button>
+      </section>
+    </section>
+  </main>
+  <noscript><p class="noscript">Enable JavaScript to choose a challenge and use the training timer.</p></noscript>
+</body>
+</html>

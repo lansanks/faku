@@ -161,29 +161,27 @@ class SharedSetting(unittest.TestCase):
         s = self.state
         command(s, 50)
         seen = s.revision
-        for i in range(1, 9):
-            self.now = i / 10
-            s.sample(15)
+        s.forget_knob_index()
+        self.now = .8  # 旋钮已失联，手机仍可续租。
         command(s, op=2, revision=seen)
         for i in range(9, 17):
             self.now = i / 10
-            s.sample(15)
             self.assertEqual(s.motor_target(), .400)
         command(s, op=2, revision=(seen-1) & 0xffffffff)
-        for i in range(17, 20):
-            self.now = i / 10
-            s.sample(15)
+        self.now = .8 + k.PHONE_LEASE
         self.assertEqual(s.motor_target(), 0.)
-        self.assertFalse(s.stopped())
+        self.assertEqual(snapshot(s)[:4], (3, 0, 0, 0))
         command(s, op=2, revision=seen)
         with self.assertRaisesRegex(ValueError, "已变化"):
             command(s, 50, revision=seen)
         s.sample(0)
+        self.assertEqual(s.motor_target(), 0.)
+        s.sample(1)
         self.assertEqual(s.motor_target(), .008)
 
-    def test_disconnect_screen_loss_and_invalid_payloads(self):
-        self.ready()
+    def test_phone_can_set_and_release_without_first_screen_frame(self):
         s = self.state
+        s.mark_motor_ready()
         for packet in (b"", bytes(7), k.PHONE_PACKET.pack(0x53, 1, 51, s.revision),
                        k.PHONE_PACKET.pack(0x53, 2, 1, s.revision)):
             with self.assertRaises(ValueError):
@@ -192,11 +190,31 @@ class SharedSetting(unittest.TestCase):
         s.drop_phone()
         self.assertEqual(snapshot(s)[:4], (3, 0, 0, 0))
         command(s, 10)
-        self.now = k.LEASE
-        self.assertTrue(s.stopped())
-        self.assertEqual(snapshot(s)[:4], (2, 0, 0, 0))
-        with self.assertRaisesRegex(ValueError, "未就绪"):
-            command(s, 30)
+        self.now = k.POLL * 10
+        self.assertEqual(snapshot(s)[:4], (7, 0, 10, 80))
+        command(s, 30)
+        self.assertEqual(s.motor_target(), .240)
+        command(s, op=4)
+        self.assertEqual(s.motor_target(), 0.)
+        self.assertFalse(s.stopped())
+        self.assertIsNone(s.last)
+
+    def test_phone_can_take_over_local_ramp_at_same_former_step(self):
+        self.ready()
+        s = self.state
+        s.sample(0)
+        s.motor_given(.008)
+        seen = s.revision
+        self.now = k.KNOB_LEASE
+        self.assertEqual(s.motor_target(), .008)
+        self.assertIsNotNone(s.knob_release)
+        self.now += .5 * k.KNOB_RAMP
+        self.assertEqual(snapshot(s)[:4], (3, 0, 1, 4))
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            command(s, 1, revision=seen)
+        command(s, 1)
+        self.assertEqual(snapshot(s)[:4], (7, 0, 1, 8))
+        self.assertIsNone(s.knob_release)
 
     def test_knob_at_limit_also_takes_over_and_both_sources_reset_assist(self):
         self.ready()
@@ -231,7 +249,7 @@ class BenchEmulation(unittest.TestCase):
             def write(self, data):
                 if data != k.PROBE:
                     outputs.append(struct.unpack_from(">HHH", data, 6))
-                    return
+                    return len(data)
                 if self.progress == 0 and s.motor_ready:
                     seen.append(snapshot(s)[:4])
                     self.assert_boot_zero()
@@ -247,30 +265,105 @@ class BenchEmulation(unittest.TestCase):
                 elif self.progress == 3:
                     seen.append(snapshot(s)[:4])
                     s.stop("终端请求停止")
-                    return
+                    return len(data)
                 self.buffer += frame(k.PROBE[3:8]+struct.pack('>H', self.index))
+                return len(data)
 
             def assert_boot_zero(self):
                 if not motor.values or any(motor.values):
                     raise AssertionError("接受手机调档前必须只有零指令")
 
             def read(self, _):
-                time.sleep(.005)
                 if time.monotonic() >= deadline:
                     raise AssertionError("台架联调模拟超时")
                 data, self.buffer = self.buffer, b""
                 return data
 
+            def close(self):
+                pass
+
         def run(state, port):
             driver.run(fd, state.stopped, live_target=state.motor_target, on_encoder=state.encoder,
-                       on_ready=state.mark_motor_ready)
+                       on_ready=state.mark_motor_ready, on_given=state.motor_given)
 
         with emulator(motor) as (fd, _), patch.object(driver.m, "PERIOD", .002):
-            self.assertEqual(k.serve(Screen(), s, tiles, motor_port="模拟", run_motor=run), 0)
+            self.assertEqual(k.serve(Screen, s, tiles, motor_port="模拟", run_motor=run), 0)
         self.assertEqual(seen, [(3, 0, 0, 0), (7, 0, 5, 40), (3, 0, 6, 48), (3, 0, 6, 48)])
         self.assertIn((5, 0, 5), outputs)
         self.assertIn((6, 0, 6), outputs)
         self.assertEqual(outputs[-1], (0, 0, 0))
+        self.assertEqual(motor.values[-1], 0)
+
+    def test_screen_open_always_fails_but_phone_and_terminal_stop_work(self):
+        s, motor = k.Knob(real=True, phone=True), Motor()
+        motor.mode = driver.CURRENT
+        tiles = json.loads((k.HERE/"tile_map.json").read_text())
+        interrupted = threading.Event()
+        goal = driver.raw_target(.016)
+        attempts, seen = [], []
+
+        def open_missing_screen():
+            attempts.append(True)
+            raise FileNotFoundError("旋钮未连接")
+
+        def run(state, port):
+            def ready():
+                state.mark_motor_ready()
+                seen.append(snapshot(state)[:4])
+                command(state, 2)
+                seen.append(snapshot(state)[:4])
+
+            def given(nm):
+                state.motor_given(nm)
+                if motor.values.count(goal) >= 3:
+                    interrupted.set()
+
+            driver.run(fd, state.stopped, live_target=state.motor_target, on_encoder=state.encoder,
+                       on_ready=ready, on_given=given)
+
+        timer = threading.Timer(2., interrupted.set)
+        timer.start()
+        try:
+            with emulator(motor) as (fd, _), patch.object(driver.m, "PERIOD", .005), \
+                    patch.object(k, "SCREEN_REOPEN", .005):
+                self.assertEqual(k.serve(open_missing_screen, s, tiles, motor_port="模拟",
+                                         run_motor=run, interrupted=interrupted), 0)
+        finally:
+            timer.cancel()
+            timer.join()
+        self.assertGreaterEqual(len(attempts), 2)
+        self.assertEqual(seen, [(3, 0, 0, 0), (7, 0, 2, 16)])
+        self.assertIsNone(s.index)
+        self.assertGreaterEqual(motor.values.count(goal), 3)
+        self.assertEqual(motor.values[-1], 0)
+        self.assertEqual(s.reason, "终端请求停止")
+
+    def test_real_motor_fault_still_exits_and_sends_zero_with_screen_offline(self):
+        s, motor = k.Knob(real=True, phone=True), Motor()
+        motor.mode = driver.CURRENT
+        tiles = json.loads((k.HERE/"tile_map.json").read_text())
+
+        def open_missing_screen():
+            raise OSError("旋钮未连接")
+
+        def answer(packet):
+            reply = motor(packet)
+            if packet[1] == driver.m.DRIVE and motor.raw:
+                return driver.m.frame(1, driver.m.DRIVE, reply[2:8]+b"\x01")
+            return reply
+
+        def run(state, port):
+            def ready():
+                state.mark_motor_ready()
+                command(state, 2)
+
+            driver.run(fd, state.stopped, live_target=state.motor_target, on_ready=ready)
+
+        with emulator(answer) as (fd, _), patch.object(driver.m, "PERIOD", .005):
+            with self.assertRaisesRegex(RuntimeError, "电机报告故障码 0x01"):
+                k.serve(open_missing_screen, s, tiles, motor_port="模拟", run_motor=run)
+        self.assertEqual(s.reason, "电机控制线程已退出")
+        self.assertGreater(motor.values[-2], 0)
         self.assertEqual(motor.values[-1], 0)
 
 

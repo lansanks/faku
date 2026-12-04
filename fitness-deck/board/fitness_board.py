@@ -37,6 +37,73 @@ def log(message):
     print(f"[{datetime.now().astimezone().isoformat(timespec='milliseconds')}] {message}", flush=True)
 
 
+def reset_phone_binding(adapter):
+    """仅供板端停机维护：先移除蓝牙配对，再清 PINX 的授权记录。"""
+    from phone_owner import PhoneOwner
+    owner = PhoneOwner()
+    if not owner.address:
+        print("当前用户没有 PINX 手机绑定记录，未改动蓝牙配对。")
+        return
+    print("请确认台架和旧程序已停止、手机已断开；用原来运行台架的用户执行。")
+    try:
+        answer = input(f"只清除旧手机 {owner.address} 的板端绑定，输入 y 确认 [y/N]：")
+    except (EOFError, KeyboardInterrupt):
+        answer = ""
+    if answer.strip().lower() != "y":
+        print("\n已取消，未改动绑定。")
+        return
+
+    def check_record():
+        if PhoneOwner(owner.file).address != owner.address:
+            raise RuntimeError("手机绑定记录已变化，未删除当前记录，请核对后重试")
+
+    check_record()
+    import dbus
+    bluez = "org.bluez"
+    adapter_iface, device_iface = bluez + ".Adapter1", bluez + ".Device1"
+    bus = dbus.SystemBus()
+    manager = dbus.Interface(bus.get_object(bluez, "/"), "org.freedesktop.DBus.ObjectManager")
+    objects = manager.GetManagedObjects(timeout=5)
+    choices = [path for path, ifaces in objects.items() if adapter_iface in ifaces
+               and (not adapter or str(path).rsplit("/", 1)[-1] == adapter)]
+    if not choices:
+        raise RuntimeError("没有找到指定的蓝牙适配器，请检查 bluetoothctl list")
+    if len(choices) != 1:
+        raise RuntimeError("有多个蓝牙适配器，请用 --adapter 指定原台架程序使用的适配器")
+    adapter_path = choices[0]
+    if not objects[adapter_path][adapter_iface].get("Powered"):
+        raise RuntimeError("蓝牙适配器未开启，未改动绑定；请先在板上开启蓝牙")
+
+    devices = []
+    paired_elsewhere = False
+    for path, ifaces in objects.items():
+        identity = ifaces.get(device_iface, {})
+        if str(identity.get("Address", "")).upper() != owner.address:
+            continue
+        if identity.get("Adapter") == adapter_path:
+            devices.append((path, identity))
+        elif identity.get("Paired") or identity.get("Bonded"):
+            paired_elsewhere = True
+    if len(devices) > 1:
+        raise RuntimeError("旧手机匹配到多个设备，未改动绑定")
+    if paired_elsewhere and not any(d.get("Paired") or d.get("Bonded") for _, d in devices):
+        raise RuntimeError("旧手机仍配对在另一适配器上，请核对 --adapter")
+    if devices:
+        path, identity = devices[0]
+        if identity.get("Connected"):
+            raise RuntimeError("旧手机仍连接，请断开 App 或暂时关闭手机蓝牙，再重试")
+        try:
+            dbus.Interface(bus.get_object(bluez, adapter_path), adapter_iface).RemoveDevice(path, timeout=5)
+        except Exception as exc:
+            raise RuntimeError(f"蓝牙配对移除未确认，板端记录保留：{exc}") from exc
+    else:
+        print("所选适配器已没有这部手机，仅清理 PINX 本地记录。")
+
+    check_record()
+    owner.file.unlink()
+    print("旧手机板端绑定已清除。若手机系统仍保存 FitDeck 配对，请先在手机上「忘记」再从 App 绑定。")
+
+
 def serve(adapter, cards_only=False, port="/dev/ttyUSB0", *, shared=None, on_ready=None, stop_event=None):
     import dbus
     import dbus.service
@@ -47,9 +114,8 @@ def serve(adapter, cards_only=False, port="/dev/ttyUSB0", *, shared=None, on_rea
     owner = None
     motion = getattr(shared, "phone_motion", None)
     if shared is not None or not cards_only:
-        from pathlib import Path
         from phone_owner import PhoneOwner
-        owner = PhoneOwner(Path.home() / ".config/pinx/motor-phone")
+        owner = PhoneOwner()
     if shared is None and not cards_only:
         from motor_session import MotorSession
         controller = MotorSession(port, log)
@@ -354,14 +420,27 @@ def serve(adapter, cards_only=False, port="/dev/ttyUSB0", *, shared=None, on_rea
         raise RuntimeError(errors[0])
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adapter", help="指定适配器，例如 hci0")
-    parser.add_argument("--cards-only", action="store_true", help="只提供翻页日志，不开放电机调试或配对")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cards-only", action="store_true", help="只提供翻页日志，不开放电机调试或配对")
+    mode.add_argument("--reset-phone-binding", action="store_true", help="停机后确认清除旧手机绑定，不启动服务或电机")
     parser.add_argument("--port", default="/dev/ttyUSB0")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
-        serve(args.adapter, args.cards_only, args.port)
+        if args.reset_phone_binding:
+            reset_phone_binding(args.adapter)
+        else:
+            serve(args.adapter, args.cards_only, args.port)
     except Exception as err:
-        log(f"启动或运行失败：{err}。请检查 bluez、python3-dbus、python3-gi 及 bluetooth 服务。")
-        sys.exit(1)
+        if args.reset_phone_binding:
+            print(f"解绑未完成：{err}", file=sys.stderr)
+        else:
+            log(f"启动或运行失败：{err}。请检查 bluez、python3-dbus、python3-gi 及 bluetooth 服务。")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
